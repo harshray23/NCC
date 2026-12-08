@@ -11,13 +11,22 @@ import {
 import { LayoutDashboard, History, UserCog, Settings, LogOut, User } from "lucide-react"
 import { Logo } from "@/components/logo"
 import { PortalHeader } from "@/components/portal-header"
+import { AuthGuard } from "@/components/auth-guard"
+import { LogoutButton } from "@/components/logout-button"
+import { requireServerAuth } from "@/lib/auth-server"
 import Link from "next/link"
+import { redirect } from "next/navigation"
 
-export default function ManagerLayout({
+export const dynamic = 'force-dynamic'
+
+export default async function ManagerLayout({
   children,
 }: {
   children: React.ReactNode
 }) {
+  // Obsolete managerial portal route: Access denied pending seven-role operational routing (Phase 2E)
+  redirect('/landing?error=access_denied')
+
   return (
     <SidebarProvider>
       <Sidebar>
@@ -71,19 +80,18 @@ export default function ManagerLayout({
               </SidebarMenuButton>
             </SidebarMenuItem>
              <SidebarMenuItem>
-               <SidebarMenuButton asChild tooltip="Log Out">
-                <Link href="/landing">
-                  <LogOut />
-                  Log Out
-                </Link>
-              </SidebarMenuButton>
-            </SidebarMenuItem>
+               <LogoutButton variant="sidebar" label="Log Out" />
+             </SidebarMenuItem>
           </SidebarMenu>
         </SidebarHeader>
       </Sidebar>
       <SidebarInset>
         <PortalHeader />
-        <main className="flex-1 p-4 sm:p-6 lg:p-8">{children}</main>
+        <main className="flex-1 p-4 sm:p-6 lg:p-8">
+          <AuthGuard allowedRoles={['sm', 'staff']}>
+            {children}
+          </AuthGuard>
+        </main>
       </SidebarInset>
     </SidebarProvider>
   )

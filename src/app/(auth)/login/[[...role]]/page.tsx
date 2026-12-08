@@ -20,6 +20,9 @@ import Image from 'next/image'
 import { useAuth } from '@/firebase'
 import { signInWithEmailAndPassword } from 'firebase/auth'
 import { useToast } from '@/hooks/use-toast'
+import { createSession, clearLegacySessionCookie } from '@/lib/auth-client'
+import { isValidRole, getRolePortalPath, getRoleDisplayName } from '@/lib/role-auth'
+import type { UserRole } from '@/lib/definitions'
 
 export default function LoginPage() {
   const params = useParams()
@@ -27,41 +30,32 @@ export default function LoginPage() {
   const auth = useAuth()
   const { toast } = useToast()
   
-  const role = Array.isArray(params.role) ? params.role[0] : 'cadet'
+  const rawRole = Array.isArray(params.role) ? params.role[0] : 'cadet'
+  const role: UserRole = isValidRole(rawRole) ? rawRole : 'cadet'
   const [showPassword, setShowPassword] = useState(false)
   const [identifier, setIdentifier] = useState('')
   const [password, setPassword] = useState('')
   const [isAuthenticating, setIsAuthenticating] = useState(false)
 
   const roleConfig = useMemo(() => {
-    switch (role) {
-      case 'admin':
-        return {
-          title: 'Staff Login',
-          idLabel: 'Service Email',
-          idPlaceholder: 'admin@ncc.gov.in',
-          idType: 'email',
-          dashboardPath: '/admin',
-          icon: <ShieldCheck className="w-5 h-5 text-primary" />
-        }
-      case 'manager':
-        return {
-          title: 'Strategic Access',
-          idLabel: 'Command Email',
-          idPlaceholder: 'manager@ncc.gov.in',
-          idType: 'email',
-          dashboardPath: '/manager',
-          icon: <ShieldCheck className="w-5 h-5 text-primary" />
-        }
-      default: // cadet
-        return {
-          title: 'Cadet Sign In',
-          idLabel: 'Regimental Number',
-          idPlaceholder: 'WB21SDA123456',
-          idType: 'text',
-          dashboardPath: '/cadet',
-          icon: <User className="w-5 h-5 text-primary" />
-        }
+    if (role === 'cadet') {
+      return {
+        title: 'Cadet Sign In',
+        idLabel: 'Regimental Number',
+        idPlaceholder: 'WB21SDA123456',
+        idType: 'text',
+        dashboardPath: '/cadet',
+        icon: <User className="w-5 h-5 text-primary" />
+      }
+    }
+
+    return {
+      title: `${getRoleDisplayName(role)} Access`,
+      idLabel: 'Official Service Email',
+      idPlaceholder: `${role}@ncc.portal`,
+      idType: 'email',
+      dashboardPath: getRolePortalPath(role),
+      icon: <ShieldCheck className="w-5 h-5 text-primary" />
     }
   }, [role])
 
@@ -79,12 +73,25 @@ export default function LoginPage() {
     }
 
     try {
-      await signInWithEmailAndPassword(auth, loginEmail, password);
+      const userCredential = await signInWithEmailAndPassword(auth, loginEmail, password);
+      const tokenResult = await userCredential.user.getIdTokenResult(true);
+      
+      const sessionResult = await createSession(tokenResult.token);
+      if (!sessionResult.success) {
+        throw new Error(sessionResult.error || 'Failed to establish secure session.');
+      }
+      clearLegacySessionCookie();
+
+      const assignedRole = (sessionResult.role || tokenResult.claims.role || role) as UserRole;
+      const targetDashboard = isValidRole(assignedRole)
+        ? getRolePortalPath(assignedRole)
+        : roleConfig.dashboardPath;
+
       toast({
         title: "AUTHENTICATION SUCCESSFUL",
         description: "Secure session established. Redirecting to Command Center...",
       });
-      router.push(roleConfig.dashboardPath);
+      router.push(targetDashboard);
     } catch (error: any) {
       toast({
         variant: "destructive",

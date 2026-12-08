@@ -21,8 +21,8 @@
         },
         "role": {
           "type": "string",
-          "enum": ["cadet", "admin", "manager"],
-          "description": "The user's role."
+          "enum": ["co", "adjutant_officer", "sm", "staff", "ano_cto", "cadet", "guardian"],
+          "description": "The user's security role. Strictly constrained to the canonical seven operational roles (co, adjutant_officer [Adam Officer], sm, staff, ano_cto, cadet, guardian)."
         },
         "phone": {
             "type": "string",
@@ -60,6 +60,18 @@
           "type": "string",
           "description": "The URL of the user's profile picture."
         },
+        "battalionId": {
+          "type": "string",
+          "description": "Identifier of the battalion to which this user belongs."
+        },
+        "institutionId": {
+          "type": "string",
+          "description": "Identifier of the educational institution (school/college) for cadets and ANOs."
+        },
+        "designation": {
+          "type": "string",
+          "description": "Official appointment designation title (e.g. Commanding Officer, Adam Officer, Subedar Major, ANO)."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -70,6 +82,53 @@
         }
       },
       "required": ["displayName", "email", "role", "createdAt", "updatedAt"]
+    },
+    "Battalion": {
+      "title": "Battalion",
+      "description": "Primary operational command unit.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "code": { "type": "string" },
+        "headquarters": { "type": "string" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "code", "headquarters", "active", "createdAt", "updatedAt"]
+    },
+    "Institution": {
+      "title": "Institution",
+      "description": "Affiliated school or college hosting an NCC company or troop.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "code": { "type": "string" },
+        "category": { "type": "string", "enum": ["school", "college"] },
+        "battalionId": { "type": "string" },
+        "assignedAnoUid": { "type": "string" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "code", "category", "battalionId", "active", "createdAt", "updatedAt"]
+    },
+    "GuardianLink": {
+      "title": "GuardianLink",
+      "description": "Verified parent or legal guardian relationship to an enrolled cadet.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "guardianUid": { "type": "string" },
+        "cadetUid": { "type": "string" },
+        "relationship": { "type": "string", "enum": ["parent", "legal_guardian"] },
+        "verifiedBy": { "type": "string" },
+        "verifiedAt": { "type": "string", "format": "date-time" },
+        "status": { "type": "string", "enum": ["active", "suspended"] }
+      },
+      "required": ["id", "guardianUid", "cadetUid", "relationship", "verifiedBy", "verifiedAt", "status"]
     },
     "Camp": {
       "title": "Camp",

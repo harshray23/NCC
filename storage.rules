@@ -1,0 +1,59 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function hasRole(role) {
+      return isAuthenticated() && request.auth.token.role == role;
+    }
+
+    function isAdmin() {
+      return hasRole('admin');
+    }
+
+    function isManager() {
+      return hasRole('manager');
+    }
+
+    function isAdminOrManager() {
+      return isAdmin() || isManager();
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isImageFile() {
+      return request.resource.contentType.matches('image/(jpeg|png|webp|gif)');
+    }
+
+    function isUnder5MB() {
+      return request.resource.size < 5 * 1024 * 1024;
+    }
+
+    /**
+     * @description Profile Avatar Photos
+     * - Read: Authenticated owner, Administrator, or Manager only. Cross-cadet and unauthenticated access denied.
+     * - Create: Authenticated owner exclusively with validated image MIME type and size ceiling (<5MB). Staff cannot create in another user's path.
+     * - Update: Authenticated owner exclusively with validated image MIME type and size ceiling (<5MB). Staff cannot overwrite another user's path.
+     * - Delete: Authenticated owner, or Administrator / Manager for moderation purposes. Cross-cadet and unauthenticated deletion denied.
+     * - Delete rule operates strictly without inspecting request.resource (null-safe).
+     */
+    match /profile-photos/{userId} {
+      allow read: if isOwner(userId) || isAdminOrManager();
+      allow create: if isOwner(userId) && isImageFile() && isUnder5MB();
+      allow update: if isOwner(userId) && isImageFile() && isUnder5MB();
+      allow delete: if isOwner(userId) || isAdminOrManager();
+    }
+
+    /**
+     * @description Default deny for all unapproved paths
+     */
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

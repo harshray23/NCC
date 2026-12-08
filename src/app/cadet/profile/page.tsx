@@ -11,7 +11,8 @@ import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar"
 import { useToast } from "@/hooks/use-toast"
 import { useUser, useFirestore, useDoc, useStorage } from "@/firebase"
 import { doc, updateDoc } from "firebase/firestore"
-import { ref, uploadBytesResumable, getDownloadURL } from "firebase/storage"
+import { ref, uploadBytesResumable } from "firebase/storage"
+import { useAvatarUrl } from "@/hooks/use-avatar-url"
 import type { User as UserDef } from "@/lib/definitions"
 import { Shield, User, Smartphone, Mail, Hash, Lock, Camera, Loader2, Building2, MapPin, CreditCard, Users2 } from "lucide-react"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -31,7 +32,6 @@ export default function CadetProfilePage() {
   const [email, setEmail] = React.useState("");
   const [phone, setPhone] = React.useState("");
   const [displayName, setDisplayName] = React.useState("");
-  const [avatarUrl, setAvatarUrl] = React.useState<string>("");
   const [collegeName, setCollegeName] = React.useState("");
   const [rank, setRank] = React.useState("");
   const [address, setAddress] = React.useState("");
@@ -40,8 +40,20 @@ export default function CadetProfilePage() {
   
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const [selectedFile, setSelectedFile] = React.useState<File | null>(null);
+  const [previewUrl, setPreviewUrl] = React.useState<string | null>(null);
   const [isSaving, setIsSaving] = React.useState(false);
   const [uploadProgress, setUploadProgress] = React.useState(0);
+
+  const savedAvatarUrl = useAvatarUrl(cadet?.avatarUrl);
+  const displayAvatarUrl = previewUrl || savedAvatarUrl;
+
+  React.useEffect(() => {
+    return () => {
+      if (previewUrl) {
+        URL.revokeObjectURL(previewUrl);
+      }
+    };
+  }, [previewUrl]);
 
   React.useEffect(() => {
     if (cadet) {
@@ -53,17 +65,13 @@ export default function CadetProfilePage() {
       setAddress(cadet.address || "");
       setAadharNumber(cadet.aadharNumber || "");
       setGuardianName(cadet.guardianName || "");
-      
-      if (!selectedFile) {
-        setAvatarUrl(cadet.avatarUrl || "");
-      }
     }
-  }, [cadet, selectedFile]);
+  }, [cadet]);
 
   const handleFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (file) {
-      if (file.size > 5 * 1024 * 1024) {
+      if (file.size >= 5 * 1024 * 1024) {
         toast({
           variant: "destructive",
           title: "ENCRYPTION LIMIT EXCEEDED",
@@ -71,9 +79,12 @@ export default function CadetProfilePage() {
         });
         return;
       }
+      if (previewUrl) {
+        URL.revokeObjectURL(previewUrl);
+      }
       setSelectedFile(file);
-      const previewUrl = URL.createObjectURL(file);
-      setAvatarUrl(previewUrl);
+      const newPreview = URL.createObjectURL(file);
+      setPreviewUrl(newPreview);
     }
   };
 
@@ -86,13 +97,14 @@ export default function CadetProfilePage() {
     setUploadProgress(0);
 
     try {
-      let finalAvatarUrl = avatarUrl || "";
+      let finalAvatarUrl = cadet?.avatarUrl || "";
       
       if (selectedFile) {
-        const storageRef = ref(storage, `profile-photos/${authUser.uid}`);
+        const storagePath = `profile-photos/${authUser.uid}`;
+        const storageRef = ref(storage, storagePath);
         const uploadTask = uploadBytesResumable(storageRef, selectedFile);
 
-        await new Promise((resolve, reject) => {
+        await new Promise<void>((resolve, reject) => {
           uploadTask.on(
             "state_changed",
             (snapshot) => {
@@ -103,11 +115,9 @@ export default function CadetProfilePage() {
               toast({ variant: "destructive", title: "UPLOAD FAILED", description: error.message });
               reject(error);
             },
-            async () => {
-              const downloadUrl = await getDownloadURL(uploadTask.snapshot.ref);
-              // Append a timestamp to the URL to bust browser cache
-              finalAvatarUrl = `${downloadUrl}&t=${Date.now()}`;
-              resolve(finalAvatarUrl);
+            () => {
+              finalAvatarUrl = storagePath;
+              resolve();
             }
           );
         });
@@ -119,9 +129,7 @@ export default function CadetProfilePage() {
         email,
         phone,
         collegeName,
-        rank,
         address,
-        aadharNumber,
         guardianName,
         avatarUrl: finalAvatarUrl,
         updatedAt: new Date().toISOString()
@@ -131,6 +139,10 @@ export default function CadetProfilePage() {
         title: "DOSSIER UPDATED",
         description: "Personnel records have been securely modified.",
       });
+      if (previewUrl) {
+        URL.revokeObjectURL(previewUrl);
+        setPreviewUrl(null);
+      }
       setSelectedFile(null);
       setUploadProgress(0);
     } catch (error: any) {
@@ -199,7 +211,7 @@ export default function CadetProfilePage() {
         <Card className="lg:col-span-1 border-white/5 bg-black/40 backdrop-blur-md flex flex-col items-center p-8">
           <div className="relative group">
             <Avatar className="h-40 w-40 border-2 border-white/5 group-hover:border-primary/50 transition-all duration-500 shadow-2xl overflow-hidden">
-              <AvatarImage src={avatarUrl} alt={displayName} className="object-cover" />
+              <AvatarImage src={displayAvatarUrl || undefined} alt={displayName} className="object-cover" />
               <AvatarFallback className="text-4xl font-black bg-white/5">{cadetInitial}</AvatarFallback>
             </Avatar>
             <div className="absolute inset-0 rounded-full bg-primary/20 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center cursor-pointer" onClick={() => fileInputRef.current?.click()}>
@@ -266,22 +278,12 @@ export default function CadetProfilePage() {
             {/* Rank and College */}
             <div className="grid gap-8 md:grid-cols-2">
               <div className="space-y-2">
-                <Label htmlFor="rank" className="text-[10px] font-black uppercase tracking-widest text-muted-foreground/60 flex items-center gap-2">
-                  <Shield className="w-3 h-3" /> NCC Rank
+                <Label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground/60 flex items-center gap-2">
+                  <Shield className="w-3 h-3 text-primary" /> NCC Rank (Officer Assigned)
                 </Label>
-                <Select value={rank} onValueChange={setRank}>
-                  <SelectTrigger className="bg-white/5 border-white/10 h-11">
-                    <SelectValue placeholder="SELECT RANK" />
-                  </SelectTrigger>
-                  <SelectContent className="bg-black/90 border-white/10">
-                    <SelectItem value="CDT">CDT (CADET)</SelectItem>
-                    <SelectItem value="LCPL">LCPL (LANCE CORPORAL)</SelectItem>
-                    <SelectItem value="CPL">CPL (CORPORAL)</SelectItem>
-                    <SelectItem value="SGT">SGT (SERGEANT)</SelectItem>
-                    <SelectItem value="UO">UO (UNDER OFFICER)</SelectItem>
-                    <SelectItem value="SUO">SUO (SENIOR UNDER OFFICER)</SelectItem>
-                  </SelectContent>
-                </Select>
+                <div className="h-11 px-3 flex items-center bg-white/5 border border-white/10 rounded font-mono text-xs text-primary/90 font-bold">
+                  {cadet.rank || 'CDT (CADET)'}
+                </div>
               </div>
               <div className="space-y-2">
                 <Label htmlFor="collegeName" className="text-[10px] font-black uppercase tracking-widest text-muted-foreground/60 flex items-center gap-2">
@@ -341,16 +343,12 @@ export default function CadetProfilePage() {
                 />
               </div>
               <div className="space-y-2">
-                <Label htmlFor="aadharNumber" className="text-[10px] font-black uppercase tracking-widest text-muted-foreground/60 flex items-center gap-2">
-                  <CreditCard className="h-3 w-3" /> Aadhar Identification
+                <Label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground/60 flex items-center gap-2">
+                  <CreditCard className="h-3 w-3" /> Aadhaar Verification (Masked)
                 </Label>
-                <Input 
-                  id="aadharNumber" 
-                  value={aadharNumber} 
-                  placeholder="0000 0000 0000"
-                  onChange={(e) => setAadharNumber(e.target.value)}
-                  className="bg-white/5 border-white/10 h-11 focus:border-primary/50 text-sm"
-                />
+                <div className="h-11 px-3 flex items-center bg-white/5 border border-white/10 rounded font-mono text-xs text-white/50">
+                  {cadet.aadharNumber ? cadet.aadharNumber.replace(/\d(?=\d{4})/g, "•") : 'NOT ON FILE — CONTACT ADMIN'}
+                </div>
               </div>
             </div>
 

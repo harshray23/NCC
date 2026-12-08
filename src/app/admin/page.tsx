@@ -37,7 +37,7 @@ const chartConfig = {
 export default function AdminDashboardPage() {
   const totalCadets = mockCadets.length;
   const activeCamps = mockCamps.length;
-  const pendingRegistrations = mockRegistrations.filter(r => r.status === 'Pending').length;
+  const pendingRegistrations = mockRegistrations.filter(r => r.status.toLowerCase() === 'pending').length;
   const overallAttendancePercentage = 91;
 
   return (

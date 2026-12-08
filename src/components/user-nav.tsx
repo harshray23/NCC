@@ -1,5 +1,6 @@
 "use client"
 
+import * as React from "react"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { Button } from "@/components/ui/button"
 import {
@@ -14,20 +15,44 @@ import {
 import { CreditCard, LogOut, Settings, User } from "lucide-react"
 import Link from "next/link"
 import { useUser, useDoc } from "@/firebase"
-import type { User as UserDef } from "@/lib/definitions"
+import { useAvatarUrl } from "@/hooks/use-avatar-url"
+import type { UserRole, User as UserDef } from "@/lib/definitions"
+import { LogoutButton } from "./logout-button"
 
 export function UserNav() {
   const { user: authUser } = useUser();
   const { data: profile } = useDoc<UserDef>(authUser?.uid ? `users/${authUser.uid}` : '');
+  const [claimRole, setClaimRole] = React.useState<UserRole | null>(null);
 
-  const userRole = profile?.role || "cadet";
+  React.useEffect(() => {
+    let isMounted = true;
+    async function loadClaims() {
+      if (authUser) {
+        try {
+          const res = await authUser.getIdTokenResult();
+          if (isMounted && res.claims.role) {
+            setClaimRole(res.claims.role as UserRole);
+          }
+        } catch {
+          // Ignore
+        }
+      }
+    }
+    loadClaims();
+    return () => {
+      isMounted = false;
+    };
+  }, [authUser]);
+
+  const userRole: UserRole = claimRole || "cadet";
   const profileLink = `/${userRole}/profile`;
   const settingsLink = `/${userRole}/settings`;
   const billingLink = `/${userRole}/billing`;
   
   const displayName = profile?.displayName || "Authorized User";
   const userEmail = profile?.email || authUser?.email || "secure@ncc.gov.in";
-  const avatarUrl = profile?.avatarUrl;
+  const avatarPath = profile?.avatarUrl;
+  const resolvedAvatarUrl = useAvatarUrl(avatarPath);
   const userInitial = displayName.charAt(0).toUpperCase();
 
   return (
@@ -35,7 +60,7 @@ export function UserNav() {
       <DropdownMenuTrigger asChild>
         <Button variant="ghost" className="relative h-9 w-9 rounded-full border border-border hover:border-primary/50 transition-all p-0 overflow-hidden">
           <Avatar className="h-full w-full">
-            <AvatarImage src={avatarUrl} alt={displayName} className="object-cover" />
+            <AvatarImage src={resolvedAvatarUrl || undefined} alt={displayName} className="object-cover" />
             <AvatarFallback className="bg-primary/10 text-primary font-black text-xs">{userInitial}</AvatarFallback>
           </Avatar>
         </Button>
@@ -57,7 +82,7 @@ export function UserNav() {
               <span className="text-[10px] font-bold uppercase tracking-widest">Dossier</span>
             </Link>
           </DropdownMenuItem>
-          { userRole === 'admin' &&
+          { (userRole === 'co' || userRole === 'adjutant_officer' || userRole === 'sm') &&
             <DropdownMenuItem asChild className="focus:bg-primary focus:text-primary-foreground cursor-pointer">
               <Link href={billingLink} className="flex items-center w-full">
                 <CreditCard className="mr-2 h-4 w-4" />
@@ -73,12 +98,9 @@ export function UserNav() {
           </DropdownMenuItem>
         </DropdownMenuGroup>
         <DropdownMenuSeparator className="bg-border" />
-        <DropdownMenuItem asChild className="focus:bg-destructive focus:text-white cursor-pointer">
-          <Link href="/landing" className="flex items-center w-full">
-            <LogOut className="mr-2 h-4 w-4" />
-            <span className="text-[10px] font-bold uppercase tracking-widest">Terminate Session</span>
-          </Link>
-        </DropdownMenuItem>
+        <div className="p-1">
+          <LogoutButton variant="menu-item" label="Terminate Session" />
+        </div>
       </DropdownMenuContent>
     </DropdownMenu>
   )

@@ -11,10 +11,10 @@ import { CalendarIcon } from "lucide-react"
 import { format } from "date-fns"
 import { Calendar } from "./ui/calendar"
 import { DateRange } from "react-day-picker"
-import type { Camp } from "@/lib/definitions"
+import type { Camp, OldCamp } from "@/lib/definitions"
 
 type EditCampDialogProps = {
-  camp: Camp,
+  camp: Camp | OldCamp,
   open: boolean,
   onOpenChange: (open: boolean) => void
 }

@@ -31,14 +31,14 @@ import { Badge } from "@/components/ui/badge"
 import { CreateCampDialog } from "@/components/create-camp-dialog"
 import { EditCampDialog } from "@/components/edit-camp-dialog"
 import Link from "next/link"
-import type { Camp } from "@/lib/definitions"
+import type { Camp, OldCamp } from "@/lib/definitions"
 
 export default function ManageCampsPage() {
   const [isCreateDialogOpen, setIsCreateDialogOpen] = React.useState(false)
-  const [editingCamp, setEditingCamp] = React.useState<Camp | null>(null)
+  const [editingCamp, setEditingCamp] = React.useState<Camp | OldCamp | null>(null)
 
   const getPendingRegistrationsCount = (campId: string) => {
-    return mockRegistrations.filter(r => r.campId === campId && r.status === 'Pending').length
+    return mockRegistrations.filter(r => r.campId === campId && r.status.toLowerCase() === 'pending').length
   }
 
   return (

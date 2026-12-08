@@ -18,7 +18,8 @@ export default function CadetCampsPage() {
       <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
         {mockCamps.map(camp => {
           const registration = cadetRegistrations.find(r => r.campId === camp.id);
-          const isFull = camp.registrations >= camp.capacity;
+          const isFull = (camp.registrations ?? 0) >= (camp.capacity ?? 0);
+          const regStatus = registration?.status?.toLowerCase();
 
           return (
             <Card key={camp.id} className="flex flex-col">
@@ -37,7 +38,7 @@ export default function CadetCampsPage() {
                   </p>
                   <p className="flex items-center gap-2">
                     <Users className="h-4 w-4 text-accent" />
-                    {camp.registrations} / {camp.capacity} cadets registered
+                    {camp.registrations ?? 0} / {camp.capacity ?? 0} cadets registered
                   </p>
                 </div>
               </CardContent>
@@ -45,8 +46,8 @@ export default function CadetCampsPage() {
                 {registration ? (
                   <div className="flex items-center justify-between">
                     <span className="text-sm font-medium">Your Status:</span>
-                    <Badge variant={registration.status === 'Accepted' ? 'default' : registration.status === 'Pending' ? 'secondary' : 'destructive'}
-                    className={registration.status === 'Accepted' ? 'bg-green-600 text-white' : ''}>
+                    <Badge variant={regStatus === 'accepted' ? 'default' : regStatus === 'pending' ? 'secondary' : 'destructive'}
+                    className={regStatus === 'accepted' ? 'bg-green-600 text-white' : ''}>
                       {registration.status}
                     </Badge>
                   </div>

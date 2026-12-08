@@ -12,13 +12,22 @@ import {
 import { LayoutDashboard, Users, Tent, CalendarCheck, LogOut, User, CalendarPlus } from "lucide-react"
 import { Logo } from "@/components/logo"
 import { PortalHeader } from "@/components/portal-header"
+import { AuthGuard } from "@/components/auth-guard"
+import { LogoutButton } from "@/components/logout-button"
+import { requireServerAuth } from "@/lib/auth-server"
 import Link from "next/link"
+import { redirect } from "next/navigation"
 
-export default function AdminLayout({
+export const dynamic = 'force-dynamic'
+
+export default async function AdminLayout({
   children,
 }: {
   children: React.ReactNode
 }) {
+  // Obsolete administrative portal route: Access denied pending seven-role operational routing (Phase 2E)
+  redirect('/landing?error=access_denied')
+
   return (
     <SidebarProvider>
       <div className="flex min-h-screen w-full bg-background military-grid">
@@ -81,19 +90,18 @@ export default function AdminLayout({
                 </SidebarMenuButton>
               </SidebarMenuItem>
               <SidebarMenuItem>
-                <SidebarMenuButton asChild tooltip="Log Out" className="h-11 text-destructive hover:bg-destructive/10">
-                  <Link href="/landing">
-                    <LogOut className="w-5 h-5" />
-                    <span className="text-[10px] font-bold uppercase tracking-[0.2em]">Terminate Session</span>
-                  </Link>
-                </SidebarMenuButton>
+                <LogoutButton variant="sidebar" label="Terminate Session" />
               </SidebarMenuItem>
             </SidebarMenu>
           </SidebarFooter>
         </Sidebar>
         <SidebarInset className="bg-transparent">
           <PortalHeader />
-          <main className="flex-1 p-6 sm:p-8 lg:p-10">{children}</main>
+          <main className="flex-1 p-6 sm:p-8 lg:p-10">
+            <AuthGuard allowedRoles={['co', 'adjutant_officer']}>
+              {children}
+            </AuthGuard>
+          </main>
         </SidebarInset>
       </div>
     </SidebarProvider>

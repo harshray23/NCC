@@ -11,13 +11,21 @@ import {
 import { LayoutDashboard, User, Tent, CheckCircle, LogOut, Settings, Calendar } from "lucide-react"
 import { Logo } from "@/components/logo"
 import { PortalHeader } from "@/components/portal-header"
+import { AuthGuard } from "@/components/auth-guard"
+import { LogoutButton } from "@/components/logout-button"
+import { requireServerAuth } from "@/lib/auth-server"
 import Link from "next/link"
 
-export default function CadetLayout({
+export const dynamic = 'force-dynamic'
+
+export default async function CadetLayout({
   children,
 }: {
   children: React.ReactNode
 }) {
+  // Server-side cryptographic authorization before rendering layout shell or children
+  await requireServerAuth(['cadet'])
+
   return (
     <SidebarProvider>
       <Sidebar>
@@ -79,19 +87,18 @@ export default function CadetLayout({
               </SidebarMenuButton>
             </SidebarMenuItem>
              <SidebarMenuItem>
-               <SidebarMenuButton asChild tooltip="Log Out">
-                <Link href="/landing">
-                  <LogOut />
-                  Log Out
-                </Link>
-              </SidebarMenuButton>
-            </SidebarMenuItem>
+               <LogoutButton variant="sidebar" label="Log Out" />
+             </SidebarMenuItem>
           </SidebarMenu>
         </SidebarHeader>
       </Sidebar>
       <SidebarInset>
         <PortalHeader />
-        <main className="flex-1 p-4 sm:p-6 lg:p-8">{children}</main>
+        <main className="flex-1 p-4 sm:p-6 lg:p-8">
+          <AuthGuard allowedRoles={['cadet']}>
+            {children}
+          </AuthGuard>
+        </main>
       </SidebarInset>
     </SidebarProvider>
   )

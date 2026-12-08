@@ -1,4 +1,4 @@
-import { Cadet, Camp, CampRegistration, Attendance, ActivityLog, User } from './definitions';
+import { Cadet, OldCamp as Camp, OldCampRegistration as CampRegistration, OldAttendance as Attendance, ActivityLog, OldUser as User } from './definitions';
 
 export const placeHolderImages = [
   {
@@ -74,13 +74,13 @@ export const mockAttendance: Attendance[] = [
 ];
 
 export const mockActivityLogs: ActivityLog[] = [
-  { id: 'log-1', user: 'Admin User', role: 'admin', action: 'Created camp: Annual Training Camp (ATC)', timestamp: '2024-07-30 10:05:12' },
+  { id: 'log-1', user: 'Col. Rajesh Kumar', role: 'co', action: 'Created camp: Annual Training Camp (ATC)', timestamp: '2024-07-30 10:05:12' },
   { id: 'log-2', user: 'Priya Patel', role: 'cadet', action: 'Logged in', timestamp: '2024-07-30 09:45:03' },
-  { id: 'log-3', user: 'Manager User', role: 'manager', action: 'Accessed Activity Monitor', timestamp: '2024-07-30 09:30:50' },
-  { id: 'log-4', user: 'Admin User', role: 'admin', action: 'Updated cadet profile: Aarav Sharma', timestamp: '2024-07-29 15:20:11' },
+  { id: 'log-3', user: 'Maj. Sunita Sharma', role: 'adjutant_officer', action: 'Accessed Activity Monitor', timestamp: '2024-07-30 09:30:50' },
+  { id: 'log-4', user: 'Col. Rajesh Kumar', role: 'co', action: 'Updated cadet profile: Aarav Sharma', timestamp: '2024-07-29 15:20:11' },
 ];
 
 export const mockUsers: User[] = [
-    { id: 'user-admin-1', name: 'Rajesh Kumar', email: 'rajesh.kumar@ncc.gov.in', role: 'admin' },
-    { id: 'user-manager-1', name: 'Sunita Sharma', email: 'sunita.sharma@ncc.gov.in', role: 'manager' },
+    { id: 'user-admin-1', name: 'Rajesh Kumar', email: 'rajesh.kumar@ncc.gov.in', role: 'co' },
+    { id: 'user-manager-1', name: 'Sunita Sharma', email: 'sunita.sharma@ncc.gov.in', role: 'adjutant_officer' },
 ];

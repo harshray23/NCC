@@ -49,13 +49,20 @@ export default function ManageCadetsPage() {
   const { user: authUser } = useUser();
   const { data: profile, loading: profileLoading } = useDoc<Cadet>(authUser?.uid ? `users/${authUser.uid}` : '');
   
-  // Verify admin status before attempting to list users
-  const isAdmin = profile?.role === 'admin' || profile?.role === 'manager';
+  // Verify command officer clearance before attempting to list users
+  const isCommandOfficer = (profile?.role as string) === 'co' || (profile?.role as string) === 'adjutant_officer';
+  const callerBattalionId = profile?.battalionId;
+  const canFetchCadets = isCommandOfficer && !!callerBattalionId;
 
-  // Only attempt to fetch the collection if the user is confirmed as an admin
-  // Passing an empty string to useCollection prevents it from firing and causing a Permission Denied error
-  const { data: cadets, loading, error } = useCollection<Cadet>(isAdmin ? "users" : "", {
-    q: (ref) => query(ref, where('role', '==', 'cadet'), orderBy('createdAt', 'desc'))
+  // Only attempt to fetch the collection if the user is confirmed as a command officer with an active battalion scope
+  // Passing an empty string to useCollection prevents it from firing unscoped queries or causing Permission Denied errors
+  const { data: cadets, loading, error } = useCollection<Cadet>(canFetchCadets ? "users" : "", {
+    q: (ref) => query(
+      ref,
+      where('battalionId', '==', callerBattalionId),
+      where('role', '==', 'cadet'),
+      orderBy('createdAt', 'desc')
+    )
   });
 
   const { toast } = useToast();
@@ -93,7 +100,7 @@ export default function ManageCadetsPage() {
   }
 
   // Handle unauthorized access or initial loading
-  if (!profileLoading && !isAdmin) {
+  if (!profileLoading && !isCommandOfficer) {
     return (
       <div className="flex flex-col items-center justify-center h-[60vh] text-center space-y-4">
         <div className="p-4 rounded-full bg-destructive/10 border border-destructive/20 text-destructive mb-4">

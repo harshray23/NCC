@@ -10,7 +10,8 @@ import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar"
 import { useToast } from "@/hooks/use-toast"
 import { useUser, useFirestore, useDoc, useStorage } from "@/firebase"
 import { doc, updateDoc } from "firebase/firestore"
-import { ref, uploadBytesResumable, getDownloadURL } from "firebase/storage"
+import { ref, uploadBytesResumable } from "firebase/storage"
+import { useAvatarUrl } from "@/hooks/use-avatar-url"
 import type { User as UserDef } from "@/lib/definitions"
 import { ShieldCheck, Mail, User, Lock, Camera, Loader2 } from "lucide-react"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -27,27 +28,35 @@ export default function ManagerProfilePage() {
 
   const [displayName, setDisplayName] = React.useState("");
   const [email, setEmail] = React.useState("");
-  const [avatarUrl, setAvatarUrl] = React.useState<string>("");
 
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const [selectedFile, setSelectedFile] = React.useState<File | null>(null);
+  const [previewUrl, setPreviewUrl] = React.useState<string | null>(null);
   const [isSaving, setIsSaving] = React.useState(false);
   const [uploadProgress, setUploadProgress] = React.useState(0);
+
+  const savedAvatarUrl = useAvatarUrl(manager?.avatarUrl);
+  const displayAvatarUrl = previewUrl || savedAvatarUrl;
+
+  React.useEffect(() => {
+    return () => {
+      if (previewUrl) {
+        URL.revokeObjectURL(previewUrl);
+      }
+    };
+  }, [previewUrl]);
 
   React.useEffect(() => {
      if(manager) {
         setDisplayName(manager.displayName || "");
         setEmail(manager.email || "");
-        if (!selectedFile) {
-          setAvatarUrl(manager.avatarUrl || "");
-        }
      }
-  }, [manager, selectedFile]);
+  }, [manager]);
 
   const handleFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (file) {
-      if (file.size > 5 * 1024 * 1024) {
+      if (file.size >= 5 * 1024 * 1024) {
         toast({
           variant: "destructive",
           title: "ENCRYPTION LIMIT",
@@ -55,9 +64,12 @@ export default function ManagerProfilePage() {
         });
         return;
       }
+      if (previewUrl) {
+        URL.revokeObjectURL(previewUrl);
+      }
       setSelectedFile(file);
-      const previewUrl = URL.createObjectURL(file);
-      setAvatarUrl(previewUrl);
+      const newPreview = URL.createObjectURL(file);
+      setPreviewUrl(newPreview);
     }
   };
 
@@ -70,13 +82,14 @@ export default function ManagerProfilePage() {
     setUploadProgress(0);
 
     try {
-      let finalAvatarUrl = avatarUrl || "";
+      let finalAvatarUrl = manager?.avatarUrl || "";
       
       if (selectedFile) {
-        const storageRef = ref(storage, `profile-photos/${authUser.uid}`);
+        const storagePath = `profile-photos/${authUser.uid}`;
+        const storageRef = ref(storage, storagePath);
         const uploadTask = uploadBytesResumable(storageRef, selectedFile);
 
-        await new Promise((resolve, reject) => {
+        await new Promise<void>((resolve, reject) => {
           uploadTask.on(
             "state_changed",
             (snapshot) => {
@@ -87,9 +100,9 @@ export default function ManagerProfilePage() {
               toast({ variant: "destructive", title: "UPLOAD FAILED", description: error.message });
               reject(error);
             },
-            async () => {
-              finalAvatarUrl = await getDownloadURL(uploadTask.snapshot.ref);
-              resolve(finalAvatarUrl);
+            () => {
+              finalAvatarUrl = storagePath;
+              resolve();
             }
           );
         });
@@ -107,6 +120,10 @@ export default function ManagerProfilePage() {
         title: "STRATEGIC DOSSIER UPDATED",
         description: "Management records modified successfully.",
       });
+      if (previewUrl) {
+        URL.revokeObjectURL(previewUrl);
+        setPreviewUrl(null);
+      }
       setSelectedFile(null);
       setUploadProgress(0);
     } catch (error: any) {
@@ -168,7 +185,7 @@ export default function ManagerProfilePage() {
         <Card className="lg:col-span-1 border-white/5 bg-black/40 backdrop-blur-md flex flex-col items-center p-8">
           <div className="relative group">
             <Avatar className="h-40 w-40 border-2 border-white/5 group-hover:border-primary/50 transition-all duration-500 shadow-2xl overflow-hidden">
-              <AvatarImage src={avatarUrl} alt={displayName} className="object-cover" />
+              <AvatarImage src={displayAvatarUrl || undefined} alt={displayName} className="object-cover" />
               <AvatarFallback className="text-4xl font-black bg-white/5">{userInitial}</AvatarFallback>
             </Avatar>
             <div className="absolute inset-0 rounded-full bg-primary/20 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center cursor-pointer" onClick={() => fileInputRef.current?.click()}>

@@ -5,7 +5,7 @@ import { Badge } from "@/components/ui/badge"
 import { mockAttendance } from "@/lib/placeholder-data"
 
 export default function CadetAttendancePage() {
-  const presentCount = mockAttendance.filter(a => a.status === 'Present').length;
+  const presentCount = mockAttendance.filter(a => a.status.toLowerCase() === 'present').length;
   const totalCount = mockAttendance.length;
   const attendancePercentage = totalCount > 0 ? ((presentCount / totalCount) * 100).toFixed(1) : 0;
 
@@ -37,8 +37,8 @@ export default function CadetAttendancePage() {
                   <TableCell className="font-medium">{new Date(record.date).toLocaleDateString()}</TableCell>
                   <TableCell>{record.eventName}</TableCell>
                   <TableCell className="text-right">
-                    <Badge variant={record.status === 'Present' ? 'default' : 'destructive'}
-                    className={record.status === 'Present' ? 'bg-green-600 text-white' : ''}>
+                    <Badge variant={record.status.toLowerCase() === 'present' ? 'default' : 'destructive'}
+                    className={record.status.toLowerCase() === 'present' ? 'bg-green-600 text-white' : ''}>
                       {record.status}
                     </Badge>
                   </TableCell>

@@ -49,5 +49,23 @@ function getAdminApp(): App | null {
 
 const app = getAdminApp();
 
-export const auth = app ? getAuth(app) : null;
-export const db = app ? getFirestore(app) : null;
+export let auth = app ? getAuth(app) : null;
+export let db = app ? getFirestore(app) : null;
+
+/**
+ * Test harness hook to inject mock Firebase Admin services during isolated unit tests.
+ * Strictly prohibited in production environments.
+ */
+export function setAdminAuth(customAuth: any) {
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('SECURITY_VIOLATION: Test hooks are strictly prohibited in production environment.');
+  }
+  auth = customAuth;
+}
+
+export function setAdminDb(customDb: any) {
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('SECURITY_VIOLATION: Test hooks are strictly prohibited in production environment.');
+  }
+  db = customDb;
+}

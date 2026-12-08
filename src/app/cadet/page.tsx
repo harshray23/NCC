@@ -25,7 +25,12 @@ export default function CadetDashboardPage() {
     q: (ref) => query(ref, where('uid', '==', authUser?.uid || ''))
   });
 
-  const { data: camps } = useCollection<Camp>("camps");
+  const cadetBattalionId = profile?.battalionId;
+
+  // Passing empty string when battalionId is unresolved prevents unscoped queries
+  const { data: camps } = useCollection<Camp>(cadetBattalionId ? "camps" : "", {
+    q: (ref) => query(ref, where('battalionId', '==', cadetBattalionId))
+  });
 
   const recentNotifications = [
     { id: 1, text: "ATC camp registration has been accepted.", date: "2 days ago" },

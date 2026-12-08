@@ -43,23 +43,53 @@ export default function ManageRegistrationsPage() {
   const { user: authUser } = useUser();
 
   const { data: camp, loading: campLoading } = useDoc<Camp>(`camps/${campId}`);
+  const { data: profile } = useDoc<Cadet>(authUser?.uid ? `users/${authUser.uid}` : '');
   
   const { data: registrations, loading: regsLoading } = useCollection<CampRegistration>("registrations", {
     q: (ref) => query(ref, where('campId', '==', campId))
   });
 
-  const { data: cadets, loading: cadetsLoading } = useCollection<Cadet>("users", {
-    q: (ref) => query(ref, where('role', '==', 'cadet'))
+  // Derive battalion scope strictly from parent camp; verify caller battalion alignment
+  const isBattalionMatch = !camp?.battalionId || !profile?.battalionId || camp.battalionId === profile.battalionId;
+  const targetBattalionId = isBattalionMatch ? camp?.battalionId : undefined;
+
+  // Passing empty string when targetBattalionId is unresolved prevents unscoped or cross-battalion queries
+  const { data: cadets, loading: cadetsLoading } = useCollection<Cadet>(targetBattalionId ? "users" : "", {
+    q: (ref) => query(
+      ref,
+      where('battalionId', '==', targetBattalionId),
+      where('role', '==', 'cadet')
+    )
   });
 
   const handleStatusUpdate = (registrationId: string, newStatus: RegistrationStatus) => {
     if (!firestore || !authUser) return;
 
+    // Verify parent camp exists and caller battalion matches camp battalion
+    if (!camp || (camp.battalionId && profile?.battalionId && camp.battalionId !== profile.battalionId)) {
+      toast({
+        title: "ACTION DENIED",
+        description: "Caller lacks operational authorization for this camp's battalion.",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    // Verify permitted status transition
+    if (newStatus !== 'accepted' && newStatus !== 'rejected') {
+      toast({
+        title: "INVALID TRANSITION",
+        description: `Unsupported status transition: ${newStatus}`,
+        variant: "destructive",
+      });
+      return;
+    }
+
     const regRef = doc(firestore, 'registrations', registrationId);
     const updateData = {
       status: newStatus,
       processedBy: authUser.uid,
-      processedAt: new Date().toISOString()
+      processedAt: serverTimestamp()
     };
 
     updateDoc(regRef, updateData)

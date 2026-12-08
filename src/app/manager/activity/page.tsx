@@ -18,11 +18,15 @@ import { mockActivityLogs } from "@/lib/placeholder-data"
 import { Badge } from "@/components/ui/badge"
 import { UserRole } from "@/lib/definitions"
 
-const roleBadgeVariant = {
+const roleBadgeVariant: Record<UserRole, 'secondary' | 'default' | 'outline'> = {
+  co: 'default',
+  adjutant_officer: 'default',
+  sm: 'outline',
+  staff: 'secondary',
+  ano_cto: 'outline',
   cadet: 'secondary',
-  admin: 'default',
-  manager: 'outline'
-} as const;
+  guardian: 'secondary',
+};
 
 export default function ActivityLogPage() {
   return (

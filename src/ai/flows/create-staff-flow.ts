@@ -1,22 +1,44 @@
 'use server';
 /**
- * @fileOverview A Genkit flow for creating a new staff user (Admin or Manager).
- *
- * - createStaff - A function that handles the staff creation process.
- * - CreateStaffInput - The input type for the createStaff function.
- * - CreateStaffOutput - The return type for the createStaff function.
+ * @fileOverview Staff account provisioning server action.
+ * 
+ * POLICY ENFORCEMENT (Phase 1C.1):
+ * High-privilege account provisioning (Administrator and Manager) is strictly restricted.
+ * In accordance with institutional security policy:
+ * - Manager creates administrator: DENY
+ * - Manager creates manager: DENY
+ * - Administrator creates administrator: DENY
+ * - Administrator creates manager: DENY
+ * Ordinary management roles cannot provision high-privilege credentials.
+ * Fails closed. Staff credential provisioning is restricted by security policy.
  */
 
 import { ai } from '@/ai/genkit';
 import { z } from 'genkit';
 import { auth, db } from '@/firebase/admin';
-import { FieldValue } from 'firebase-admin/firestore';
+import { verifyTrustedCaller, logAuditEvent } from '@/lib/auth-server';
 
 export const CreateStaffInputSchema = z.object({
-  displayName: z.string().describe("The staff member's full name."),
-  email: z.string().email().describe("The staff member's official email address."),
-  role: z.enum(['admin', 'manager']).describe("The assigned command role."),
-  password: z.string().min(6).describe("The initial access credential."),
+  displayName: z
+    .string()
+    .trim()
+    .min(2, 'Name must be at least 2 characters.')
+    .max(100, 'Name cannot exceed 100 characters.')
+    .describe("The staff member's full name."),
+  email: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .email('Invalid official email address.')
+    .describe("The staff member's official email address."),
+  role: z
+    .enum(['co', 'adjutant_officer', 'sm', 'staff', 'ano_cto'])
+    .describe("The assigned command role."),
+  password: z
+    .string()
+    .min(8, 'Credential password must be at least 8 characters.')
+    .max(128, 'Password exceeds maximum length.')
+    .describe("The initial access credential."),
 });
 export type CreateStaffInput = z.infer<typeof CreateStaffInputSchema>;
 
@@ -26,7 +48,7 @@ export const CreateStaffOutputSchema = z.object({
 export type CreateStaffOutput = z.infer<typeof CreateStaffOutputSchema>;
 
 export async function createStaff(input: CreateStaffInput): Promise<CreateStaffOutput> {
-    return createStaffFlow(input);
+  return createStaffFlow(input);
 }
 
 const createStaffFlow = ai.defineFlow(
@@ -36,35 +58,32 @@ const createStaffFlow = ai.defineFlow(
     outputSchema: CreateStaffOutputSchema,
   },
   async (input) => {
-    const { displayName, email, role, password } = input;
-    const serverTimestamp = FieldValue.serverTimestamp();
+    // 1. Mandatory server-side cryptographic authentication from session cookie
+    const caller = await verifyTrustedCaller();
 
     if (!auth || !db) {
-        throw new Error('COMMAND_INITIALIZATION_ERROR: Secure services unavailable.');
+      throw new Error('COMMAND_INITIALIZATION_ERROR: Secure services unavailable.');
     }
 
-    // 1. Create user in Firebase Authentication
-    const userRecord = await auth.createUser({
-      email,
-      password,
-      displayName,
+    const { email, role } = input;
+
+    // 2. Unprivileged roles (e.g. cadet, guardian) cannot execute command actions
+    if (caller.role === 'cadet' || caller.role === 'guardian') {
+      throw new Error('UNAUTHORIZED: Insufficient security clearance for this command action.');
+    }
+
+    // 3. Record security audit log for attempted high-privilege provisioning
+    await logAuditEvent(caller.uid, 'STAFF_PROVISIONING_DENIED', 'N/A', {
+      attemptedRole: role,
+      attemptedEmail: email,
+      callerRole: caller.role,
+      callerEmail: caller.email || caller.uid,
+      reason: 'POLICY_PROHIBITED: Operational command roles cannot provision staff accounts.',
     });
 
-    // 2. Set custom claim for role-based access control
-    await auth.setCustomUserClaims(userRecord.uid, { role });
-
-    // 3. Create a corresponding user document in Firestore
-    await db.collection('users').doc(userRecord.uid).set({
-      displayName,
-      email,
-      role,
-      phone: '',
-      createdAt: serverTimestamp,
-      updatedAt: serverTimestamp,
-    });
-
-    return {
-      uid: userRecord.uid,
-    };
+    // 4. Fail-closed policy enforcement
+    throw new Error(
+      'SECURITY_VIOLATION: High-privilege staff provisioning is restricted. Operational command roles cannot provision staff accounts.'
+    );
   }
 );

@@ -1,105 +1,437 @@
 /**
- * @fileoverview Firestore Security Rules for NCC application.
- *
- * Core Philosophy:
- * This ruleset enforces a role-based access control model.
- * Admins and Managers have broad oversight, while Cadets are restricted to their own dossiers.
+ * @fileoverview Hardened Seven-Role Firestore Security Rules for NCC Management System.
+ * 
+ * Phase 2C.3R — Seven-Role Firestore Authorization Correction & Gap Remediation
+ * 
+ * CANONICAL SEVEN-ROLE HIERARCHY:
+ * 1. co               - Commanding Officer
+ * 2. adjutant_officer - Adam Officer (Canonical display designation)
+ * 3. sm               - Subedar Major (Assignment-restricted; fail-closed by default)
+ * 4. staff            - Battalion Staff (Assignment-restricted; fail-closed by default)
+ * 5. ano_cto          - Associate NCC Officer / Caretaker Officer (Institution-isolated)
+ * 6. cadet            - Cadet (Self-only personal data; permitted shared resources)
+ * 7. guardian         - Parent / Legal Guardian (Strict fail-closed denial across operational resources)
+ * 
+ * CORE ARCHITECTURAL REMEDIATIONS:
+ * 1. GUARDIAN ISOLATION: Guardian accounts are strictly denied access across all operational
+ *    collections (battalions, institutions, camps, events, registrations, attendance, auditLogs).
+ * 2. SM & STAFF RESTRICTIONS: Because no operational assignment model is implemented,
+ *    unassigned access to camps, camp registrations, events, event registrations, and attendance
+ *    is strictly DENIED. SM and Staff cannot process registrations or mark muster.
+ * 3. USER DOSSIER PRIVACY DEFENSE: User documents (/users/{uid}) contain sensitive personal data
+ *    (phones, home addresses, Aadhaar, guardian names). Broad client reads are strictly DENIED for
+ *    ANO/CTO, SM, Staff, Cadets, and Guardians. Only self-reads and Command Officer (CO / Adam Officer)
+ *    management reads within the same battalion are permitted.
+ * 4. LEGACY ROLE ELIMINATION: Legacy 'admin' and 'manager' claims and backdoor 'owner'/'superadmin'
+ *    roles are unconditionally rejected.
+ * 5. SERVER-AUTHORITATIVE PROCESSING: Registration processing validates parent camp battalion,
+ *    strictly binds processedBy == request.auth.uid, and accepts valid string or server timestamps.
  */
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Helper Functions
+    // =========================================================================
+    // AUTHORIZATION HELPERS
+    // =========================================================================
+
     function isAuthenticated() {
       return request.auth != null;
     }
 
-    // Checks if user has admin role either in token or in their document
-    function isAdmin() {
-      return isAuthenticated() && (
-        request.auth.token.role == 'admin' || 
-        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin'
-      );
+    function isValidRole() {
+      return isAuthenticated() &&
+        ('role' in request.auth.token) &&
+        request.auth.token.role in ['co', 'adjutant_officer', 'sm', 'staff', 'ano_cto', 'cadet', 'guardian'];
     }
 
-    // Checks if user has manager role either in token or in their document
-    function isManager() {
-      return isAuthenticated() && (
-        request.auth.token.role == 'manager' || 
-        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'manager'
-      );
+    function hasRole(role) {
+      return isValidRole() && request.auth.token.role == role;
     }
 
-    function isAdminOrManager() {
-      return isAdmin() || isManager();
+    function hasBattalionClaim() {
+      return isValidRole() &&
+        ('battalionId' in request.auth.token) &&
+        request.auth.token.battalionId is string &&
+        request.auth.token.battalionId.size() > 0;
     }
 
-    /**
-     * @description User Profiles
-     * - Individuals can read/write their own profiles.
-     * - Admin/Manager can list and read all profiles for roster management.
-     */
+    function hasInstitutionClaim() {
+      return isValidRole() &&
+        ('institutionId' in request.auth.token) &&
+        request.auth.token.institutionId is string &&
+        request.auth.token.institutionId.size() > 0;
+    }
+
+    function isCallerBattalion(batId) {
+      return hasBattalionClaim() && request.auth.token.battalionId == batId;
+    }
+
+    function isCallerInstitution(instId) {
+      return hasInstitutionClaim() && request.auth.token.institutionId == instId;
+    }
+
+    function isSelf(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Role-specific helpers with strict scope assertions
+    function isCO() {
+      return hasRole('co') && hasBattalionClaim();
+    }
+
+    function isAdamOfficer() {
+      return hasRole('adjutant_officer') && hasBattalionClaim();
+    }
+
+    function isCommandOfficer() {
+      return (isCO() || isAdamOfficer());
+    }
+
+    function isSM() {
+      return hasRole('sm') && hasBattalionClaim();
+    }
+
+    function isStaff() {
+      return hasRole('staff') && hasBattalionClaim();
+    }
+
+    function isANO_CTO() {
+      return hasRole('ano_cto') && hasBattalionClaim() && hasInstitutionClaim();
+    }
+
+    function isCadet() {
+      return hasRole('cadet') && hasBattalionClaim() && hasInstitutionClaim();
+    }
+
+    function isGuardian() {
+      return hasRole('guardian') && hasBattalionClaim();
+    }
+
+    // Parent camp validation helpers for registration authorization
+    function getParentCamp(campId) {
+      return get(/databases/$(database)/documents/camps/$(campId)).data;
+    }
+
+    function isParentCampInCallerBattalion(campId) {
+      return hasBattalionClaim() &&
+        campId is string &&
+        campId.size() > 0 &&
+        campId.size() <= 128 &&
+        exists(/databases/$(database)/documents/camps/$(campId)) &&
+        ('battalionId' in getParentCamp(campId)) &&
+        getParentCamp(campId).battalionId is string &&
+        getParentCamp(campId).battalionId.size() > 0 &&
+        getParentCamp(campId).battalionId == request.auth.token.battalionId;
+    }
+
+    // Parent event validation helpers for event registration authorization
+    function getParentEvent(eventId) {
+      return get(/databases/$(database)/documents/events/$(eventId)).data;
+    }
+
+    function isParentEventInCallerBattalion(eventId) {
+      return hasBattalionClaim() &&
+        eventId is string &&
+        eventId.size() > 0 &&
+        eventId.size() <= 128 &&
+        exists(/databases/$(database)/documents/events/$(eventId)) &&
+        ('battalionId' in getParentEvent(eventId)) &&
+        getParentEvent(eventId).battalionId is string &&
+        getParentEvent(eventId).battalionId.size() > 0 &&
+        getParentEvent(eventId).battalionId == request.auth.token.battalionId;
+    }
+
+    // =========================================================================
+    // 1. USER DOSSIERS (/users/{userId})
+    // =========================================================================
     match /users/{userId} {
-      allow get: if isAdminOrManager() || (isAuthenticated() && request.auth.uid == userId);
-      allow list: if isAdminOrManager();
-      allow create: if isAuthenticated() && request.auth.uid == userId;
-      allow update: if (isAuthenticated() && request.auth.uid == userId) || isAdminOrManager();
-      allow delete: if isManager();
+      // Document inspection: Self-read, or Command Officer (CO / Adam Officer) in same battalion.
+      // ANO/CTO, SM, Staff, Cadets, and Guardians CANNOT read full private dossiers of other personnel.
+      allow get: if isAuthenticated() && (
+        isSelf(userId) ||
+        (isCommandOfficer() && ('battalionId' in resource.data) && isCallerBattalion(resource.data.battalionId))
+      );
+
+      // List queries: Restricted strictly to Command Officers within own battalion.
+      allow list: if isCommandOfficer() &&
+        ('battalionId' in resource.data) &&
+        isCallerBattalion(resource.data.battalionId);
+
+      // Account provisioning and deletion occur exclusively via trusted server Admin SDK
+      allow create: if false;
+      allow delete: if false;
+
+      // Profile updates: Only owner can update approved personal fields with strict schema
+      allow update: if isSelf(userId) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'displayName', 'phone', 'collegeName', 'address', 'guardianName', 'avatarUrl', 'updatedAt'
+        ]) &&
+        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['displayName']) || 
+          (request.resource.data.displayName is string && request.resource.data.displayName.size() >= 2 && request.resource.data.displayName.size() <= 100)) &&
+        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['phone']) || 
+          (request.resource.data.phone is string && request.resource.data.phone.size() <= 25)) &&
+        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['collegeName']) || 
+          (request.resource.data.collegeName is string && request.resource.data.collegeName.size() <= 100)) &&
+        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['address']) || 
+          (request.resource.data.address is string && request.resource.data.address.size() <= 200)) &&
+        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['guardianName']) || 
+          (request.resource.data.guardianName is string && request.resource.data.guardianName.size() <= 100)) &&
+        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['avatarUrl']) || 
+          (request.resource.data.avatarUrl is string && request.resource.data.avatarUrl.size() <= 1000)) &&
+        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['updatedAt']) || 
+          (request.resource.data.updatedAt is string && request.resource.data.updatedAt.size() <= 50));
     }
 
-    /**
-     * @description Training Camps & Events
-     * - Publicly readable by authenticated personnel.
-     * - Writable only by Admin/Manager.
-     */
-    match /camps/{campId} {
-      allow read: if isAuthenticated();
-      allow write: if isAdminOrManager();
-    }
-
-    match /events/{eventId} {
-      allow read: if isAuthenticated();
-      allow write: if isAdminOrManager();
-    }
-
-    /**
-     * @description Camp Registrations
-     * - Cadets can read their own registrations and create new ones.
-     * - Admin/Manager can oversee and process all registrations.
-     */
-    match /registrations/{registrationId} {
-      allow read: if isAdminOrManager() || (isAuthenticated() && (resource == null || resource.data.uid == request.auth.uid));
-      allow create: if isAuthenticated() && request.resource.data.uid == request.auth.uid;
-      allow update, delete: if isAdminOrManager();
-    }
-
-    /**
-     * @description Event Registrations
-     */
-    match /eventRegistrations/{registrationId} {
-      allow read: if isAdminOrManager() || (isAuthenticated() && (resource == null || resource.data.uid == request.auth.uid));
-      allow create: if isAuthenticated() && request.resource.data.uid == request.auth.uid;
-      allow update, delete: if isAdminOrManager();
-    }
-
-    /**
-     * @description Attendance Records
-     * - Cadets can view their own history.
-     * - Admin/Manager can mark and modify attendance.
-     */
-    match /attendance/{attendanceId} {
-      allow read: if isAdminOrManager() || (isAuthenticated() && (resource == null || resource.data.uid == request.auth.uid));
-      allow create, update, delete: if isAdminOrManager();
-    }
-
-    /**
-     * @description Audit Logs
-     * - Only readable by Managers for system oversight.
-     * - No client-side writes allowed.
-     */
-    match /auditLogs/{logId} {
-      allow read: if isManager();
+    // =========================================================================
+    // 2. BATTALIONS (/battalions/{battalionId})
+    // =========================================================================
+    match /battalions/{battalionId} {
+      // Readable by authorized operational personnel in that battalion. Guardian denied.
+      allow read: if (isCommandOfficer() || isANO_CTO() || isCadet()) && isCallerBattalion(battalionId);
       allow write: if false;
+    }
+
+    // =========================================================================
+    // 3. INSTITUTIONS (/institutions/{institutionId})
+    // =========================================================================
+    match /institutions/{institutionId} {
+      // Readable by authorized operational personnel in that battalion. Guardian denied.
+      allow read: if (isCommandOfficer() || isANO_CTO() || isCadet()) &&
+        ('battalionId' in resource.data) && isCallerBattalion(resource.data.battalionId);
+      allow write: if false;
+    }
+
+    // =========================================================================
+    // 4. TRAINING CAMPS (/camps/{campId})
+    // =========================================================================
+    match /camps/{campId} {
+      // Readable by Command Officers, ANOs, and Cadets in that battalion.
+      // Unassigned SM and Staff are DENIED. Guardian is DENIED.
+      allow read: if (isCommandOfficer() || isANO_CTO() || isCadet()) &&
+        ('battalionId' in resource.data) && isCallerBattalion(resource.data.battalionId);
+
+      allow create: if isCommandOfficer() &&
+        request.resource.data.keys().hasAll(['name', 'location', 'description', 'startDate', 'endDate', 'createdBy', 'createdAt', 'battalionId']) &&
+        request.resource.data.keys().hasOnly(['name', 'location', 'description', 'startDate', 'endDate', 'capacity', 'registrations', 'createdBy', 'createdAt', 'battalionId']) &&
+        request.resource.data.name is string && request.resource.data.name.size() >= 2 && request.resource.data.name.size() <= 100 &&
+        request.resource.data.location is string && request.resource.data.location.size() >= 2 && request.resource.data.location.size() <= 100 &&
+        request.resource.data.description is string && request.resource.data.description.size() <= 1000 &&
+        request.resource.data.startDate is string && request.resource.data.startDate.size() <= 50 &&
+        request.resource.data.endDate is string && request.resource.data.endDate.size() <= 50 &&
+        request.resource.data.createdBy == request.auth.uid &&
+        request.resource.data.createdAt is string && request.resource.data.createdAt.size() <= 50 &&
+        request.resource.data.battalionId == request.auth.token.battalionId &&
+        (!('capacity' in request.resource.data) || (request.resource.data.capacity is int && request.resource.data.capacity >= 0)) &&
+        (!('registrations' in request.resource.data) || (request.resource.data.registrations is int && request.resource.data.registrations >= 0));
+
+      allow update: if isCommandOfficer() &&
+        ('battalionId' in resource.data) && isCallerBattalion(resource.data.battalionId) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'name', 'location', 'startDate', 'endDate', 'description', 'capacity', 'registrations', 'updatedAt'
+        ]) &&
+        (!('createdBy' in resource.data) || request.resource.data.createdBy == resource.data.createdBy) &&
+        (!('createdAt' in resource.data) || request.resource.data.createdAt == resource.data.createdAt) &&
+        (!('battalionId' in resource.data) || request.resource.data.battalionId == resource.data.battalionId) &&
+        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['name']) || 
+          (request.resource.data.name is string && request.resource.data.name.size() >= 2 && request.resource.data.name.size() <= 100)) &&
+        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['location']) || 
+          (request.resource.data.location is string && request.resource.data.location.size() >= 2 && request.resource.data.location.size() <= 100)) &&
+        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['description']) || 
+          (request.resource.data.description is string && request.resource.data.description.size() <= 1000)) &&
+        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['startDate']) || 
+          (request.resource.data.startDate is string && request.resource.data.startDate.size() <= 50)) &&
+        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['endDate']) || 
+          (request.resource.data.endDate is string && request.resource.data.endDate.size() <= 50)) &&
+        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['capacity']) || 
+          (request.resource.data.capacity is int && request.resource.data.capacity >= 0)) &&
+        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['registrations']) || 
+          (request.resource.data.registrations is int && request.resource.data.registrations >= 0)) &&
+        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['updatedAt']) || 
+          (request.resource.data.updatedAt is string && request.resource.data.updatedAt.size() <= 50));
+
+      allow delete: if isCommandOfficer() && ('battalionId' in resource.data) && isCallerBattalion(resource.data.battalionId);
+    }
+
+    // =========================================================================
+    // 5. CAMP REGISTRATIONS (/registrations/{registrationId})
+    // =========================================================================
+    match /registrations/{registrationId} {
+      // Cadet reads own. Command Officers read registrations for parent camps in their battalion.
+      // Scope is authoritatively verified against the parent camp document.
+      // Unassigned SM and Staff are DENIED. Guardian is DENIED.
+      allow get: if (isCadet() && resource.data.uid == request.auth.uid) ||
+        (isCommandOfficer() && isParentCampInCallerBattalion(resource.data.campId));
+
+      allow list: if (isCadet() && resource.data.uid == request.auth.uid) ||
+        (isCommandOfficer() && isParentCampInCallerBattalion(resource.data.campId));
+
+      // Cadet submits application with pending status
+      // Scope consistency: denormalized battalionId, if provided, must match parent camp's battalionId.
+      // Server timestamp (request.time) strictly required when createdAt is supplied.
+      allow create: if isCadet() && 
+        request.resource.data.keys().hasAll(['campId', 'uid']) &&
+        request.resource.data.keys().hasOnly(['campId', 'uid', 'status', 'createdAt', 'battalionId']) &&
+        request.resource.data.uid == request.auth.uid &&
+        request.resource.data.campId is string && request.resource.data.campId.size() > 0 && request.resource.data.campId.size() <= 100 &&
+        (!('status' in request.resource.data) || request.resource.data.status == 'pending') &&
+        (!('createdAt' in request.resource.data) || request.resource.data.createdAt == request.time) &&
+        isParentCampInCallerBattalion(request.resource.data.campId) &&
+        (!('battalionId' in request.resource.data) || (
+          request.resource.data.battalionId == request.auth.token.battalionId &&
+          request.resource.data.battalionId == getParentCamp(request.resource.data.campId).battalionId
+        ));
+
+      // Status update restricted to Command Officers in parent camp's battalion.
+      // Unassigned SM and Staff are DENIED. Guardian is DENIED.
+      // Only pending -> accepted/rejected transitions allowed.
+      // Server timestamp (request.time) strictly required for processedAt.
+      // processedBy must match request.auth.uid. Immutable fields protected.
+      allow update: if isCommandOfficer() &&
+        isParentCampInCallerBattalion(resource.data.campId) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'processedBy', 'processedAt']) &&
+        request.resource.data.uid == resource.data.uid &&
+        request.resource.data.campId == resource.data.campId &&
+        (!('battalionId' in resource.data) || request.resource.data.battalionId == resource.data.battalionId) &&
+        resource.data.status == 'pending' &&
+        request.resource.data.status in ['accepted', 'rejected'] &&
+        request.resource.data.processedBy == request.auth.uid &&
+        request.resource.data.processedAt == request.time;
+
+      // Delete restricted to Command Officers in parent camp's battalion
+      allow delete: if isCommandOfficer() && isParentCampInCallerBattalion(resource.data.campId);
+    }
+
+    // =========================================================================
+    // 6. PARADES AND EVENTS (/events/{eventId})
+    // =========================================================================
+    match /events/{eventId} {
+      // Readable by Command Officers, ANOs, and Cadets in that battalion.
+      // Unassigned SM and Staff are DENIED. Guardian is DENIED.
+      allow read: if (isCommandOfficer() || isANO_CTO() || isCadet()) &&
+        ('battalionId' in resource.data) && isCallerBattalion(resource.data.battalionId);
+
+      allow create: if isCommandOfficer() &&
+        request.resource.data.keys().hasAll(['name', 'location', 'date', 'createdBy', 'createdAt', 'battalionId']) &&
+        request.resource.data.keys().hasOnly(['name', 'location', 'date', 'description', 'createdBy', 'createdAt', 'battalionId']) &&
+        request.resource.data.name is string && request.resource.data.name.size() >= 2 && request.resource.data.name.size() <= 100 &&
+        request.resource.data.location is string && request.resource.data.location.size() >= 2 && request.resource.data.location.size() <= 100 &&
+        request.resource.data.date is string && request.resource.data.date.size() <= 50 &&
+        request.resource.data.createdBy == request.auth.uid &&
+        request.resource.data.createdAt is string && request.resource.data.createdAt.size() <= 50 &&
+        request.resource.data.battalionId == request.auth.token.battalionId &&
+        (!('description' in request.resource.data) || (request.resource.data.description is string && request.resource.data.description.size() <= 1000));
+
+      allow update: if isCommandOfficer() &&
+        ('battalionId' in resource.data) && isCallerBattalion(resource.data.battalionId) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'name', 'location', 'date', 'description', 'updatedAt'
+        ]) &&
+        (!('createdBy' in resource.data) || request.resource.data.createdBy == resource.data.createdBy) &&
+        (!('createdAt' in resource.data) || request.resource.data.createdAt == resource.data.createdAt) &&
+        (!('battalionId' in resource.data) || request.resource.data.battalionId == resource.data.battalionId) &&
+        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['name']) || 
+          (request.resource.data.name is string && request.resource.data.name.size() >= 2 && request.resource.data.name.size() <= 100)) &&
+        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['location']) || 
+          (request.resource.data.location is string && request.resource.data.location.size() >= 2 && request.resource.data.location.size() <= 100)) &&
+        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['date']) || 
+          (request.resource.data.date is string && request.resource.data.date.size() <= 50)) &&
+        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['description']) || 
+          (request.resource.data.description is string && request.resource.data.description.size() <= 1000)) &&
+        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['updatedAt']) || 
+          (request.resource.data.updatedAt is string && request.resource.data.updatedAt.size() <= 50));
+
+      allow delete: if isCommandOfficer() && ('battalionId' in resource.data) && isCallerBattalion(resource.data.battalionId);
+    }
+
+    // =========================================================================
+    // 7. EVENT REGISTRATIONS (/eventRegistrations/{registrationId})
+    // =========================================================================
+    match /eventRegistrations/{registrationId} {
+      allow get: if (isCadet() && resource.data.uid == request.auth.uid) ||
+        (isCommandOfficer() && isParentEventInCallerBattalion(resource.data.eventId));
+
+      allow list: if (isCadet() && resource.data.uid == request.auth.uid) ||
+        (isCommandOfficer() && isParentEventInCallerBattalion(resource.data.eventId));
+
+      allow create: if isCadet() && 
+        request.resource.data.keys().hasAll(['eventId', 'uid']) &&
+        request.resource.data.keys().hasOnly(['eventId', 'uid', 'status', 'createdAt', 'battalionId']) &&
+        request.resource.data.uid == request.auth.uid &&
+        request.resource.data.eventId is string && request.resource.data.eventId.size() > 0 && request.resource.data.eventId.size() <= 100 &&
+        (!('status' in request.resource.data) || request.resource.data.status == 'pending') &&
+        (!('createdAt' in request.resource.data) || request.resource.data.createdAt == request.time) &&
+        isParentEventInCallerBattalion(request.resource.data.eventId) &&
+        (!('battalionId' in request.resource.data) || (
+          request.resource.data.battalionId == request.auth.token.battalionId &&
+          request.resource.data.battalionId == getParentEvent(request.resource.data.eventId).battalionId
+        ));
+
+      allow update: if isCommandOfficer() &&
+        isParentEventInCallerBattalion(resource.data.eventId) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'processedBy', 'processedAt']) &&
+        request.resource.data.uid == resource.data.uid &&
+        request.resource.data.eventId == resource.data.eventId &&
+        (!('battalionId' in resource.data) || request.resource.data.battalionId == resource.data.battalionId) &&
+        resource.data.status == 'pending' &&
+        request.resource.data.status in ['attended', 'cancelled'] &&
+        request.resource.data.processedBy == request.auth.uid &&
+        request.resource.data.processedAt == request.time;
+
+      allow delete: if isCommandOfficer() && isParentEventInCallerBattalion(resource.data.eventId);
+    }
+
+    // =========================================================================
+    // 8. ATTENDANCE RECORDS (/attendance/{attendanceId})
+    // =========================================================================
+    match /attendance/{attendanceId} {
+      // Cadet reads own muster records. Command Officer reads battalion attendance.
+      // Unassigned SM and Staff are DENIED. Guardian is DENIED.
+      allow read: if (isCadet() && resource.data.uid == request.auth.uid) ||
+        (isCommandOfficer() && ('battalionId' in resource.data) && isCallerBattalion(resource.data.battalionId));
+
+      // Marking attendance: Command Officers, or ANO/CTO strictly for cadets in their own verified institution.
+      // Unassigned SM and Staff are DENIED.
+      allow create: if (isCommandOfficer() || isANO_CTO()) &&
+        request.resource.data.keys().hasAll(['uid', 'status', 'date', 'markedBy', 'battalionId']) &&
+        request.resource.data.keys().hasOnly(['uid', 'status', 'date', 'markedBy', 'battalionId', 'campId', 'eventId', 'markedAt']) &&
+        request.resource.data.uid is string && request.resource.data.uid.size() > 0 && request.resource.data.uid.size() <= 128 &&
+        request.resource.data.status in ['present', 'absent'] &&
+        request.resource.data.date is string && request.resource.data.date.size() <= 50 &&
+        request.resource.data.markedBy == request.auth.uid &&
+        request.resource.data.battalionId == request.auth.token.battalionId &&
+        (!isANO_CTO() || (
+          exists(/databases/$(database)/documents/users/$(request.resource.data.uid)) &&
+          get(/databases/$(database)/documents/users/$(request.resource.data.uid)).data.institutionId == request.auth.token.institutionId
+        )) &&
+        (!('campId' in request.resource.data) || (request.resource.data.campId is string && request.resource.data.campId.size() <= 100)) &&
+        (!('eventId' in request.resource.data) || (request.resource.data.eventId is string && request.resource.data.eventId.size() <= 100)) &&
+        (!('markedAt' in request.resource.data) || (request.resource.data.markedAt is string && request.resource.data.markedAt.size() <= 50));
+
+      allow update: if isCommandOfficer() &&
+        ('battalionId' in resource.data) && isCallerBattalion(resource.data.battalionId) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'markedBy', 'markedAt']) &&
+        request.resource.data.status in ['present', 'absent'] &&
+        request.resource.data.uid == resource.data.uid &&
+        request.resource.data.markedBy == request.auth.uid &&
+        (!('markedAt' in request.resource.data) || (request.resource.data.markedAt is string && request.resource.data.markedAt.size() <= 50));
+
+      allow delete: if isCommandOfficer() && ('battalionId' in resource.data) && isCallerBattalion(resource.data.battalionId);
+    }
+
+    // =========================================================================
+    // 9. AUDIT LOGS (/auditLogs/{logId})
+    // =========================================================================
+    match /auditLogs/{logId} {
+      allow read: if isCommandOfficer();
+      allow write: if false;
+    }
+
+    // =========================================================================
+    // 10. DEFAULT DENY
+    // =========================================================================
+    match /{document=**} {
+      allow read, write: if false;
     }
   }
 }

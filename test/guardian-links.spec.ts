@@ -186,6 +186,17 @@ async function main() {
     assert(children.length === 1 && children[0].cadetUid === 'cadet-1', 'Exception-approved link must grant access');
   });
 
+  await test('1.7: Adversarial — forged cadetUid, missing reasons, terminal state immutability, and cross-guardian isolation', async () => {
+    await assertThrows(() => submitGuardianLinkRequest(guardian1, { cadetUid: 'nonexistent-cadet', relationshipType: 'parent' }), 'NOT_FOUND');
+    await assertThrows(() => verifyGuardianLink(ano1, { linkId, decision: 'approved', reason: '   ' }), 'INVALID_INPUT');
+    await assertThrows(() => revokeGuardianLink(co1, { linkId, reason: '' }), 'INVALID_INPUT');
+    // Terminal state: revoked link cannot be re-approved
+    await assertThrows(() => verifyGuardianLink(ano1, { linkId, decision: 'approved', reason: 're-approve' }), 'INVALID_GUARDIAN_LINK_TRANSITION');
+    // Cross-guardian isolation: guardian1 still sees 0 children even though guardian2 is approved for cadet-1
+    const g1Children = await getGuardianLinkedChildrenData(guardian1);
+    assert(g1Children.length === 0, 'guardian1 must NOT see guardian2 approved child');
+  });
+
   console.log('=================================================================');
   console.log(`   GUARDIAN LINKS SUITE: ${passed} PASSED | ${failed} FAILED | TOTAL: ${passed + failed}`);
   console.log('=================================================================');

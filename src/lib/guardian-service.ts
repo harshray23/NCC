@@ -1,6 +1,6 @@
 import { FieldValue } from 'firebase-admin/firestore';
 import { db as adminDb } from '../firebase/admin';
-import { logAuditEvent, type UserIdentity } from './auth-server';
+import type { UserIdentity } from './auth-server';
 import {
   assertGuardianLinkTransition,
   type GuardianLinkRecord,
@@ -21,6 +21,22 @@ function getDb() {
   const target = injectedDb ?? adminDb;
   if (!target) throw new Error('DATABASE_UNAVAILABLE');
   return target;
+}
+
+async function recordGuardianAudit(
+  db: any,
+  actorUid: string,
+  action: string,
+  targetId: string,
+  details: Record<string, unknown>
+): Promise<void> {
+  await db.collection('auditLogs').add({
+    actorUid,
+    action,
+    targetId,
+    details,
+    timestamp: FieldValue.serverTimestamp(),
+  });
 }
 
 export async function submitGuardianLinkRequest(
@@ -63,7 +79,7 @@ export async function submitGuardianLinkRequest(
     ACTIVE_OR_PENDING.has(String((d.data() as any).status))
   );
   if (hasActiveOrPending) {
-    await logAuditEvent(caller.uid, 'GUARDIAN_LINK_DUPLICATE_ATTEMPT', cadetUid, { battalionId, institutionId });
+    await recordGuardianAudit(db, caller.uid, 'GUARDIAN_LINK_DUPLICATE_ATTEMPT', cadetUid, { battalionId, institutionId });
     throw new Error('DUPLICATE_LINK: Active or pending guardian relationship already exists.');
   }
 
@@ -85,7 +101,7 @@ export async function submitGuardianLinkRequest(
   };
 
   await docRef.set(record);
-  await logAuditEvent(caller.uid, 'GUARDIAN_LINK_REQUESTED', docRef.id, { battalionId, institutionId });
+  await recordGuardianAudit(db, caller.uid, 'GUARDIAN_LINK_REQUESTED', docRef.id, { battalionId, institutionId });
   return { linkId: docRef.id, status: 'pending' };
 }
 
@@ -94,7 +110,7 @@ export async function verifyGuardianLink(
   input: { linkId: string; decision: 'approved' | 'rejected'; reason: string }
 ): Promise<void> {
   if (caller.role !== 'ano_cto') {
-    await logAuditEvent(caller.uid, 'GUARDIAN_LINK_UNAUTHORIZED_APPROVAL', input.linkId, { role: caller.role });
+    await recordGuardianAudit(getDb(), caller.uid, 'GUARDIAN_LINK_UNAUTHORIZED_APPROVAL', input.linkId, { role: caller.role });
     throw new Error('FORBIDDEN: Only ANO/CTO may verify ordinary guardian relationships.');
   }
   const reason = input.reason?.trim();
@@ -122,7 +138,8 @@ export async function verifyGuardianLink(
     });
   });
 
-  await logAuditEvent(
+  await recordGuardianAudit(
+    db,
     caller.uid,
     input.decision === 'approved' ? 'GUARDIAN_LINK_APPROVED' : 'GUARDIAN_LINK_REJECTED',
     input.linkId,
@@ -159,7 +176,7 @@ export async function escalateGuardianLink(
     decisionReason: reason,
     updatedAt: FieldValue.serverTimestamp(),
   });
-  await logAuditEvent(caller.uid, 'GUARDIAN_LINK_ESCALATED', input.linkId, { battalionId: link.battalionId, reason });
+  await recordGuardianAudit(db, caller.uid, 'GUARDIAN_LINK_ESCALATED', input.linkId, { battalionId: link.battalionId, reason });
 }
 
 export async function reviewGuardianException(
@@ -174,27 +191,29 @@ export async function reviewGuardianException(
 
   const db = getDb();
   const ref = db.collection('guardianLinks').doc(input.linkId);
-  const snap = await ref.get();
-  if (!snap.exists) throw new Error('NOT_FOUND: GuardianLink not found.');
-  const link = snap.data() as GuardianLinkRecord;
+  await db.runTransaction(async (tx: any) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) throw new Error('NOT_FOUND: GuardianLink not found.');
+    const link = snap.data() as GuardianLinkRecord;
 
-  if (link.battalionId !== caller.battalionId) {
-    throw new Error('CROSS_BATTALION_DENIED: Reviewer battalion mismatch.');
-  }
-  assertGuardianLinkTransition(link.status, input.decision);
+    if (link.battalionId !== caller.battalionId) {
+      throw new Error('CROSS_BATTALION_DENIED: Reviewer battalion mismatch.');
+    }
+    assertGuardianLinkTransition(link.status, input.decision);
 
-  const now = FieldValue.serverTimestamp();
-  await ref.update({
-    status: input.decision,
-    isException: true,
-    exceptionReviewedByUid: caller.uid,
-    exceptionReviewedAt: now,
-    decisionReason: reason,
-    updatedAt: now,
+    const now = FieldValue.serverTimestamp();
+    tx.update(ref, {
+      status: input.decision,
+      isException: true,
+      exceptionReviewedByUid: caller.uid,
+      exceptionReviewedAt: now,
+      decisionReason: reason,
+      updatedAt: now,
+    });
   });
-  await logAuditEvent(caller.uid, 'GUARDIAN_LINK_EXCEPTION_REVIEWED', input.linkId, {
+  await recordGuardianAudit(db, caller.uid, 'GUARDIAN_LINK_EXCEPTION_REVIEWED', input.linkId, {
     decision: input.decision,
-    battalionId: link.battalionId,
+    battalionId: caller.battalionId,
     reason,
   });
 }
@@ -211,27 +230,29 @@ export async function revokeGuardianLink(
 
   const db = getDb();
   const ref = db.collection('guardianLinks').doc(input.linkId);
-  const snap = await ref.get();
-  if (!snap.exists) throw new Error('NOT_FOUND: GuardianLink not found.');
-  const link = snap.data() as GuardianLinkRecord;
+  await db.runTransaction(async (tx: any) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) throw new Error('NOT_FOUND: GuardianLink not found.');
+    const link = snap.data() as GuardianLinkRecord;
 
-  if (link.battalionId !== caller.battalionId) {
-    throw new Error('CROSS_BATTALION_DENIED: Battalion mismatch.');
-  }
-  if (caller.role === 'ano_cto' && link.institutionId !== caller.institutionId) {
-    throw new Error('CROSS_INSTITUTION_DENIED: Institution mismatch.');
-  }
+    if (link.battalionId !== caller.battalionId) {
+      throw new Error('CROSS_BATTALION_DENIED: Battalion mismatch.');
+    }
+    if (caller.role === 'ano_cto' && link.institutionId !== caller.institutionId) {
+      throw new Error('CROSS_INSTITUTION_DENIED: Institution mismatch.');
+    }
 
-  assertGuardianLinkTransition(link.status, 'revoked');
-  const now = FieldValue.serverTimestamp();
-  await ref.update({
-    status: 'revoked',
-    revokedByUid: caller.uid,
-    revokedAt: now,
-    decisionReason: reason,
-    updatedAt: now,
+    assertGuardianLinkTransition(link.status, 'revoked');
+    const now = FieldValue.serverTimestamp();
+    tx.update(ref, {
+      status: 'revoked',
+      revokedByUid: caller.uid,
+      revokedAt: now,
+      decisionReason: reason,
+      updatedAt: now,
+    });
   });
-  await logAuditEvent(caller.uid, 'GUARDIAN_LINK_REVOKED', input.linkId, { battalionId: link.battalionId, reason });
+  await recordGuardianAudit(db, caller.uid, 'GUARDIAN_LINK_REVOKED', input.linkId, { battalionId: caller.battalionId, reason });
 }
 
 export async function getGuardianLinkedChildrenData(

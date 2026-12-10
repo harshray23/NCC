@@ -1757,6 +1757,57 @@ async function runSuite() {
       await assertFails(getCODb('co-1', 'wb-bat-01').collection('privateProfiles').doc('cadet-wb-01').delete());
     });
 
+    // =================================================================
+    // SECTION U: GUARDIAN LINKS (/guardianLinks/{linkId}) — PHASE 2C.10R-H
+    // =================================================================
+    console.log('\n--- SECTION U: Guardian Links (/guardianLinks/{linkId}) ---');
+    await seedDoc('guardianLinks', 'gl-approved-1', {
+      id: 'gl-approved-1',
+      guardianUid: 'guardian-self-1',
+      cadetUid: 'cadet-wb-01',
+      battalionId: 'wb-bat-01',
+      institutionId: 'inst-sxc-01',
+      status: 'approved',
+    });
+    await seedDoc('guardianLinks', 'gl-pending-1', {
+      id: 'gl-pending-1',
+      guardianUid: 'guardian-self-1',
+      cadetUid: 'cadet-wb-01',
+      battalionId: 'wb-bat-01',
+      institutionId: 'inst-sxc-01',
+      status: 'pending',
+    });
+    await seedDoc('guardianLinks', 'gl-other-1', {
+      id: 'gl-other-1',
+      guardianUid: 'guardian-other-2',
+      cadetUid: 'cadet-wb-02',
+      battalionId: 'wb-bat-02',
+      institutionId: 'inst-other-02',
+      status: 'approved',
+    });
+
+    await test('U.1: Guardian can get own approved link; pending/other-guardian/list/write are denied', async () => {
+      const gDb = getGuardianDb('guardian-self-1', 'wb-bat-01');
+      await assertSucceeds(gDb.collection('guardianLinks').doc('gl-approved-1').get());
+      await assertFails(gDb.collection('guardianLinks').doc('gl-pending-1').get());
+      await assertFails(gDb.collection('guardianLinks').doc('gl-other-1').get());
+      await assertFails(gDb.collection('guardianLinks').get());
+      await assertFails(gDb.collection('guardianLinks').doc('gl-new').set({ id: 'gl-new', status: 'approved' }));
+      await assertFails(gDb.collection('guardianLinks').doc('gl-approved-1').update({ status: 'revoked' }));
+      await assertFails(gDb.collection('guardianLinks').doc('gl-approved-1').delete());
+    });
+
+    await test('U.2: ANO/CTO, Staff, CO scoped reads; Adam Officer, SM, Cadet, cross-battalion/institution denied', async () => {
+      await assertSucceeds(getANODb('ano-1', 'wb-bat-01', 'inst-sxc-01').collection('guardianLinks').doc('gl-approved-1').get());
+      await assertFails(getANODb('ano-2', 'wb-bat-01', 'inst-presidency-01').collection('guardianLinks').doc('gl-approved-1').get());
+      await assertSucceeds(getCODb('co-1', 'wb-bat-01').collection('guardianLinks').doc('gl-approved-1').get());
+      await assertFails(getCODb('co-2', 'wb-bat-02').collection('guardianLinks').doc('gl-approved-1').get());
+      await assertSucceeds(getStaffDb('staff-1', 'wb-bat-01').collection('guardianLinks').doc('gl-approved-1').get());
+      await assertFails(getAdamOfficerDb('adam-1', 'wb-bat-01').collection('guardianLinks').doc('gl-approved-1').get());
+      await assertFails(getSMDb('sm-1', 'wb-bat-01').collection('guardianLinks').doc('gl-approved-1').get());
+      await assertFails(getCadetDb('cadet-wb-01', 'wb-bat-01', 'inst-sxc-01').collection('guardianLinks').doc('gl-approved-1').get());
+    });
+
   } finally {
     await testEnv.cleanup();
   }

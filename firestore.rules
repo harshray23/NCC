@@ -476,9 +476,9 @@ service cloud.firestore {
     // =========================================================================
     match /guardianLinks/{linkId} {
       allow get: if isAuthenticated() && (
-        (isRole('guardian') && resource.data.guardianUid == request.auth.uid) ||
-        (isRole('ano_cto') && ('battalionId' in resource.data) && isCallerBattalion(resource.data.battalionId) && ('institutionId' in resource.data) && isCallerInstitution(resource.data.institutionId)) ||
-        ((isRole('co') || isRole('staff')) && ('battalionId' in resource.data) && isCallerBattalion(resource.data.battalionId))
+        (hasRole('guardian') && resource.data.guardianUid == request.auth.uid && resource.data.status == 'approved') ||
+        (hasRole('ano_cto') && ('battalionId' in resource.data) && isCallerBattalion(resource.data.battalionId) && ('institutionId' in resource.data) && isCallerInstitution(resource.data.institutionId)) ||
+        ((hasRole('co') || hasRole('staff')) && ('battalionId' in resource.data) && isCallerBattalion(resource.data.battalionId))
       );
       allow list: if false;
       allow create, update, delete: if false;

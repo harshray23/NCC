@@ -471,6 +471,20 @@ service cloud.firestore {
     }
 
     // =========================================================================
+    // 9B. VERIFIED GUARDIAN RELATIONSHIPS (/guardianLinks/{linkId})
+    // All mutations are server-only via Admin SDK; clients cannot forge status.
+    // =========================================================================
+    match /guardianLinks/{linkId} {
+      allow get: if isAuthenticated() && (
+        (isRole('guardian') && resource.data.guardianUid == request.auth.uid) ||
+        (isRole('ano_cto') && ('battalionId' in resource.data) && isCallerBattalion(resource.data.battalionId) && ('institutionId' in resource.data) && isCallerInstitution(resource.data.institutionId)) ||
+        ((isRole('co') || isRole('staff')) && ('battalionId' in resource.data) && isCallerBattalion(resource.data.battalionId))
+      );
+      allow list: if false;
+      allow create, update, delete: if false;
+    }
+
+    // =========================================================================
     // 10. DEFAULT DENY
     // =========================================================================
     match /{document=**} {

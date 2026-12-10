@@ -11,6 +11,7 @@ import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar"
 import { useToast } from "@/hooks/use-toast"
 import { useUser, useFirestore, useDoc, useStorage } from "@/firebase"
 import { doc, updateDoc, serverTimestamp } from "firebase/firestore"
+import { resolveCadetPrivateProfileWithLegacyFallback } from "@/lib/profile-compatibility"
 import { ref, uploadBytesResumable } from "firebase/storage"
 import { useAvatarUrl, validateAvatarFile, AVATAR_ACCEPT_ATTRIBUTE } from "@/hooks/use-avatar-url"
 import type { User as UserDef, PrivateUserProfile } from "@/lib/definitions"
@@ -57,15 +58,21 @@ export default function CadetProfilePage() {
   }, [previewUrl]);
 
   React.useEffect(() => {
-    if (cadet || privateProfile) {
-      setPhone(privateProfile?.phone ?? cadet?.phone ?? "");
+    if ((cadet || privateProfile) && authUser?.uid) {
+      const resolved = resolveCadetPrivateProfileWithLegacyFallback({
+        authUid: authUser.uid,
+        targetUid: authUser.uid,
+        privateProfile,
+        legacyUserDoc: cadet,
+      });
+      setPhone(resolved.phone);
       setDisplayName(cadet?.displayName || "");
       setCollegeName(cadet?.collegeName || "");
       setRank(cadet?.rank || "CDT");
-      setAddress(privateProfile?.address ?? cadet?.address ?? "");
-      setGuardianName(privateProfile?.guardianName ?? cadet?.guardianName ?? "");
+      setAddress(resolved.address);
+      setGuardianName(resolved.guardianName);
     }
-  }, [cadet, privateProfile]);
+  }, [cadet, privateProfile, authUser?.uid]);
 
   const handleFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];

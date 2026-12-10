@@ -4,6 +4,50 @@ import * as React from 'react';
 import { ref, getBlob } from 'firebase/storage';
 import { useStorage, useAuth } from '@/firebase';
 
+export const ALLOWED_AVATAR_MIME_TYPES = [
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+] as const;
+
+export const MAX_AVATAR_BYTES = 5 * 1024 * 1024;
+export const AVATAR_ACCEPT_ATTRIBUTE = ALLOWED_AVATAR_MIME_TYPES.join(',');
+
+export type AvatarValidationResult =
+  | { valid: true }
+  | { valid: false; title: string; description: string };
+
+/**
+ * Client-side pre-upload convenience check matching storage.rules limits.
+ * Note: Client validation is NOT a security boundary; storage.rules enforces
+ * MIME metadata and size limits server-side.
+ */
+export function validateAvatarFile(file: File): AvatarValidationResult {
+  if (!(ALLOWED_AVATAR_MIME_TYPES as readonly string[]).includes(file.type)) {
+    return {
+      valid: false,
+      title: 'UNSUPPORTED FORMAT',
+      description: 'Only JPEG, PNG, WebP, and GIF images are permitted.',
+    };
+  }
+  if (file.size <= 0) {
+    return {
+      valid: false,
+      title: 'EMPTY FILE',
+      description: 'Identification image cannot be empty.',
+    };
+  }
+  if (file.size >= MAX_AVATAR_BYTES) {
+    return {
+      valid: false,
+      title: 'ENCRYPTION LIMIT EXCEEDED',
+      description: 'File size must be strictly under 5MB.',
+    };
+  }
+  return { valid: true };
+}
+
 /**
  * Custom React hook for securely resolving private Firebase Storage avatar paths
  * to temporary, local browser object URLs via authenticated getBlob reads.

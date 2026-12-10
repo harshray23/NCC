@@ -198,91 +198,10 @@ const seedDatabase = async () => {
     process.exit(0);
   }
 
-  // Step 2: Dynamically import Firebase Admin ONLY after safety validations have succeeded
-  const { auth, db } = await import('./admin');
-  const { FieldValue } = await import('firebase-admin/firestore');
-
-  if (!auth || !db) {
-    console.error('CRITICAL ERROR: Firebase Admin SDK failed to initialize.');
-    process.exit(1);
-  }
-
-  const { cadet, admin, manager } = config.credentials;
-
-  const usersToSeed = [
-    {
-      displayName: cadet.displayName,
-      regimentalNumber: cadet.regNo,
-      email: cadet.email,
-      password: cadet.password,
-      role: 'cadet' as const,
-      year: 1,
-      dept: 'CSE',
-    },
-    {
-      displayName: admin.displayName,
-      email: admin.email,
-      password: admin.password,
-      role: 'admin' as const,
-    },
-    {
-      displayName: manager.displayName,
-      email: manager.email,
-      password: manager.password,
-      role: 'manager' as const,
-    },
-  ];
-
-  for (const userData of usersToSeed) {
-    try {
-      console.log(`\n[PROVISIONING] Processing role: [${userData.role}]...`);
-
-      let userRecord;
-      try {
-        userRecord = await auth.getUserByEmail(userData.email);
-        console.log(` - Identity verified: Existing account located.`);
-      } catch (e: any) {
-        if (e.code === 'auth/user-not-found') {
-          userRecord = await auth.createUser({
-            email: userData.email,
-            password: userData.password,
-            displayName: userData.displayName,
-          });
-          console.log(` - Auth record created: Success.`);
-        } else {
-          throw e;
-        }
-      }
-
-      await auth.setCustomUserClaims(userRecord.uid, { role: userData.role });
-      console.log(` - Security claims assigned: role=${userData.role}`);
-
-      const userDoc: Record<string, any> = {
-        displayName: userData.displayName,
-        email: userData.email,
-        role: userData.role,
-        createdAt: FieldValue.serverTimestamp(),
-        updatedAt: FieldValue.serverTimestamp(),
-        phone: '',
-      };
-
-      if (userData.role === 'cadet') {
-        userDoc.regimentalNumber = userData.regimentalNumber;
-        userDoc.year = userData.year;
-        userDoc.dept = userData.dept;
-        userDoc.rank = 'CDT';
-      }
-
-      await db.collection('users').doc(userRecord.uid).set(userDoc, { merge: true });
-      console.log(` - Firestore dossier synchronized: Success.`);
-    } catch (error: any) {
-      console.error(` - Protocol failure for role [${userData.role}]:`, error.message);
-      process.exit(1);
-    }
-  }
-
-  console.log('\n=== SEED PROTOCOL COMPLETE: All accounts securely initialized ===');
-  process.exit(0);
+  // Step 2: Fail closed on obsolete legacy role seeding (Phase 2C.6B)
+  throw new Error(
+    'Legacy seedDatabase() is disabled: existing seed fixtures reference obsolete "admin"/"manager" roles and lack verified battalionId/institutionId scope. Use canonical seven-role provisioning instead.'
+  );
 };
 
 // Only auto-execute if run directly from CLI (e.g. npx tsx src/firebase/seed.ts)

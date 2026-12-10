@@ -1613,6 +1613,150 @@ async function runSuite() {
       }));
     });
 
+    // =========================================================================
+    // SECTION T: SELF-ACCESS HARDENING & PRIVATE PROFILES (Phase 2C.5B)
+    // =========================================================================
+    console.log('\n--- SECTION T: Self-Access Hardening & Private Profiles ---');
+
+    await seedDoc('users', 'guardian-self-1', {
+      id: 'guardian-self-1',
+      displayName: 'Guardian One',
+      role: 'guardian',
+      battalionId: 'wb-bat-01'
+    });
+    await seedDoc('users', 'admin-legacy', {
+      id: 'admin-legacy',
+      displayName: 'Legacy Admin',
+      role: 'admin',
+      battalionId: 'wb-bat-01'
+    });
+    await seedDoc('users', 'co-self-1', {
+      id: 'co-self-1',
+      displayName: 'CO One',
+      role: 'co',
+      battalionId: 'wb-bat-01'
+    });
+
+    await seedDoc('privateProfiles', 'cadet-wb-01', {
+      id: 'cadet-wb-01',
+      battalionId: 'wb-bat-01',
+      phone: '9876543210',
+      address: '10 Park Street',
+      guardianName: 'Parent One',
+      updatedAt: firebase.firestore.Timestamp.fromMillis(1700000000000)
+    });
+    await seedDoc('privateProfiles', 'guardian-self-1', {
+      id: 'guardian-self-1',
+      battalionId: 'wb-bat-01',
+      phone: '9000000000',
+      updatedAt: firebase.firestore.Timestamp.fromMillis(1700000000000)
+    });
+
+    await test('T.1: Valid active non-guardian roles can read own /users/{uid} operational profile', async () => {
+      await assertSucceeds(getCODb('co-self-1', 'wb-bat-01').collection('users').doc('co-self-1').get());
+      await assertSucceeds(getCadetDb('cadet-wb-01', 'wb-bat-01', 'inst-sxc-01').collection('users').doc('cadet-wb-01').get());
+    });
+
+    await test('T.2: Guardian cannot read or update own /users/{uid} operational profile', async () => {
+      await assertFails(getGuardianDb('guardian-self-1', 'wb-bat-01').collection('users').doc('guardian-self-1').get());
+      await assertFails(getGuardianDb('guardian-self-1', 'wb-bat-01').collection('users').doc('guardian-self-1').update({
+        displayName: 'Tampered Guardian'
+      }));
+    });
+
+    await test('T.3: Obsolete, backdoor, and missing/invalid roles cannot read or update own /users/{uid}', async () => {
+      await assertFails(getLegacyAdminDb('admin-legacy').collection('users').doc('admin-legacy').get());
+      await assertFails(getLegacyAdminDb('admin-legacy').collection('users').doc('admin-legacy').update({
+        displayName: 'Tampered Legacy'
+      }));
+      await assertFails(getOwnerRoleDb('owner-backdoor').collection('users').doc('cadet-wb-01').get());
+      const missingRoleDb = testEnv.authenticatedContext('no-role-user', { battalionId: 'wb-bat-01' }).firestore();
+      await assertFails(missingRoleDb.collection('users').doc('no-role-user').get());
+    });
+
+    await test('T.4: Owner with active non-guardian role can get own /privateProfiles/{uid}', async () => {
+      await assertSucceeds(getCadetDb('cadet-wb-01', 'wb-bat-01', 'inst-sxc-01').collection('privateProfiles').doc('cadet-wb-01').get());
+    });
+
+    await test('T.5: Owner can update only approved personal fields on /privateProfiles/{uid} with serverTimestamp()', async () => {
+      await assertSucceeds(getCadetDb('cadet-wb-01', 'wb-bat-01', 'inst-sxc-01').collection('privateProfiles').doc('cadet-wb-01').update({
+        phone: '9988776655',
+        address: '42 Command Lane',
+        guardianName: 'Verified Parent',
+        updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+      }));
+    });
+
+    await test('T.6: Owner cannot mutate id, battalionId, role, email, aadharNumber, or unexpected fields on /privateProfiles', async () => {
+      const db = getCadetDb('cadet-wb-01', 'wb-bat-01', 'inst-sxc-01');
+      await assertFails(db.collection('privateProfiles').doc('cadet-wb-01').update({
+        id: 'cadet-wb-02',
+        updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+      }));
+      await assertFails(db.collection('privateProfiles').doc('cadet-wb-01').update({
+        battalionId: 'dl-bat-02',
+        updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+      }));
+      await assertFails(db.collection('privateProfiles').doc('cadet-wb-01').update({
+        role: 'co',
+        updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+      }));
+      await assertFails(db.collection('privateProfiles').doc('cadet-wb-01').update({
+        email: 'spoof@ncc.gov.in',
+        updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+      }));
+      await assertFails(db.collection('privateProfiles').doc('cadet-wb-01').update({
+        aadharNumber: '123412341234',
+        updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+      }));
+    });
+
+    await test('T.7: Invalid types and forged timestamps are rejected on /privateProfiles update', async () => {
+      const db = getCadetDb('cadet-wb-01', 'wb-bat-01', 'inst-sxc-01');
+      await assertFails(db.collection('privateProfiles').doc('cadet-wb-01').update({
+        phone: 9988776655,
+        updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+      }));
+      await assertFails(db.collection('privateProfiles').doc('cadet-wb-01').update({
+        phone: '9988776655',
+        updatedAt: '2026-12-08T00:00:00.000Z'
+      }));
+      await assertFails(db.collection('privateProfiles').doc('cadet-wb-01').update({
+        phone: '9988776655',
+        updatedAt: firebase.firestore.Timestamp.fromMillis(1700000000000)
+      }));
+    });
+
+    await test('T.8: Other users, CO, and Adam Officer CANNOT read or update another user /privateProfiles/{uid}', async () => {
+      await assertFails(getCadetDb('cadet-wb-02', 'wb-bat-01', 'inst-presidency-01').collection('privateProfiles').doc('cadet-wb-01').get());
+      await assertFails(getCODb('co-1', 'wb-bat-01').collection('privateProfiles').doc('cadet-wb-01').get());
+      await assertFails(getAdamOfficerDb('adam-1', 'wb-bat-01').collection('privateProfiles').doc('cadet-wb-01').get());
+      await assertFails(getCODb('co-1', 'wb-bat-01').collection('privateProfiles').doc('cadet-wb-01').update({
+        phone: '0000000000',
+        updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+      }));
+    });
+
+    await test('T.9: Guardian CANNOT read or update own or others /privateProfiles/{uid}', async () => {
+      await assertFails(getGuardianDb('guardian-self-1', 'wb-bat-01').collection('privateProfiles').doc('guardian-self-1').get());
+      await assertFails(getGuardianDb('guardian-self-1', 'wb-bat-01').collection('privateProfiles').doc('cadet-wb-01').get());
+      await assertFails(getGuardianDb('guardian-self-1', 'wb-bat-01').collection('privateProfiles').doc('guardian-self-1').update({
+        phone: '1111111111',
+        updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+      }));
+    });
+
+    await test('T.10: /privateProfiles collection list, client create, and client delete are strictly denied', async () => {
+      await assertFails(getCODb('co-1', 'wb-bat-01').collection('privateProfiles').get());
+      await assertFails(getCadetDb('cadet-wb-01', 'wb-bat-01', 'inst-sxc-01').collection('privateProfiles').get());
+      await assertFails(getCadetDb('cadet-wb-01', 'wb-bat-01', 'inst-sxc-01').collection('privateProfiles').doc('new-pp').set({
+        id: 'new-pp',
+        battalionId: 'wb-bat-01'
+      }));
+      await assertFails(getCadetDb('cadet-wb-01', 'wb-bat-01', 'inst-sxc-01').collection('privateProfiles').doc('cadet-wb-01').delete());
+      await assertFails(getCODb('co-1', 'wb-bat-01').collection('privateProfiles').doc('cadet-wb-01').delete());
+    });
+
   } finally {
     await testEnv.cleanup();
   }

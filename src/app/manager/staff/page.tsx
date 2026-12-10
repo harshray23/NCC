@@ -90,7 +90,7 @@ export default function ManageStaffPage() {
                     {member.displayName} {member.id === authUser?.uid && <span className="ml-2 text-[8px] font-black text-primary border border-primary/30 px-1 rounded">YOU</span>}
                   </TableCell>
                   <TableCell className="text-xs text-muted-foreground font-mono">
-                    {member.email}
+                    {member.designation || 'BATTALION STAFF'}
                   </TableCell>
                   <TableCell>
                     <Badge 

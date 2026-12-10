@@ -173,20 +173,15 @@ export type User = {
   email: string; // Used for auth
   regimentalNumber?: string; // Only for cadets
   role: UserRole;
+  /** @deprecated Transitional read-only fallback for un-migrated historical accounts; new writes go to PrivateUserProfile. */
   phone?: string;
   year?: number; // Only for cadets
   dept?: string;
   rank?: MilitaryRank;
   collegeName?: string; // Preserved for backward compatibility
-  /**
-   * Residential Address.
-   * NOTE (PHASE 2B ARCHITECTURAL DECISION):
-   * This field represents residential postal address only and MUST NOT be
-   * confused with or overloaded as an Operational Area or Geographic Responsibility.
-   * Operational Area decisions are deferred and will be modeled as a distinct entity.
-   */
+  /** @deprecated Transitional read-only fallback for un-migrated historical accounts; new writes go to PrivateUserProfile. */
   address?: string;
-  aadharNumber?: string;
+  /** @deprecated Transitional read-only fallback for un-migrated historical accounts; new writes go to PrivateUserProfile. */
   guardianName?: string;
   createdAt: any; // Can be Timestamp
   updatedAt: any; // Can be Timestamp
@@ -195,6 +190,20 @@ export type User = {
   battalionId?: string;
   institutionId?: string;
   designation?: UserDesignation;
+};
+
+/**
+ * Private Personal Profile Record (/privateProfiles/{uid})
+ * Phase 2C.5B: Separates sensitive contact and guardian-name fields from operational /users/{uid}.
+ * Never includes login email (Auth is authoritative), plaintext Aadhaar, or authorization relationships.
+ */
+export type PrivateUserProfile = {
+  id: string;
+  battalionId: string;
+  phone?: string;
+  address?: string;
+  guardianName?: string;
+  updatedAt: any; // Firestore Timestamp
 };
 
 export type Camp = {

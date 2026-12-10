@@ -50,7 +50,7 @@ export function UserNav() {
   const billingLink = `/${userRole}/billing`;
   
   const displayName = profile?.displayName || "Authorized User";
-  const userEmail = profile?.email || authUser?.email || "secure@ncc.gov.in";
+  const userEmail = authUser?.email || "secure@ncc.gov.in";
   const avatarPath = profile?.avatarUrl;
   const resolvedAvatarUrl = useAvatarUrl(avatarPath);
   const userInitial = displayName.charAt(0).toUpperCase();

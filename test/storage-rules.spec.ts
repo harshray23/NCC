@@ -1,11 +1,12 @@
 // @ts-nocheck
 /**
  * @fileoverview Genuine Firebase Storage Security Rules Test Suite
- * 
+ *
  * Target: storage.rules
+ * Phase: 2C.4B — Seven-Role Firebase Storage Rules Modernization (Option B: Strict Owner-Only)
  * Framework: @firebase/rules-unit-testing
  * Project ID: demo-ncc-rules-test (Local Emulator Isolated Project)
- * 
+ *
  * Execution:
  * npx firebase emulators:exec --only storage --project demo-ncc-rules-test "npx tsx test/storage-rules.spec.ts"
  */
@@ -16,7 +17,15 @@ import {
   assertFails,
   RulesTestEnvironment
 } from '@firebase/rules-unit-testing';
-import { ref, uploadBytes, getBytes, deleteObject } from 'firebase/storage';
+import {
+  ref,
+  uploadBytes,
+  getBytes,
+  deleteObject,
+  listAll,
+  list,
+  updateMetadata
+} from 'firebase/storage';
 import fs from 'fs';
 import path from 'path';
 
@@ -25,7 +34,6 @@ const RULES_PATH = path.resolve(process.cwd(), 'storage.rules');
 
 let testEnv: RulesTestEnvironment;
 
-// Test Runner Harness
 let passed = 0;
 let failed = 0;
 
@@ -43,7 +51,7 @@ async function test(name: string, fn: () => Promise<void>) {
 
 async function runSuite() {
   console.log('=================================================================');
-  console.log('   OFFICIAL FIREBASE EMULATOR STORAGE SECURITY RULES SUITE       ');
+  console.log('   CANONICAL SEVEN-ROLE FIREBASE STORAGE SECURITY RULES SUITE    ');
   console.log(`   Project: ${PROJECT_ID}                                        `);
   console.log('=================================================================\n');
 
@@ -56,215 +64,290 @@ async function runSuite() {
     }
   });
 
+  // Canonical seven-role Storage client helpers
   const getUnauthStorage = () => testEnv.unauthenticatedContext().storage();
-  const getCadetStorage = (uid = 'cadet-1') => testEnv.authenticatedContext(uid, { role: 'cadet' }).storage();
-  const getAdminStorage = (uid = 'admin-1') => testEnv.authenticatedContext(uid, { role: 'admin' }).storage();
-  const getManagerStorage = (uid = 'mgr-1') => testEnv.authenticatedContext(uid, { role: 'manager' }).storage();
+  const getCOStorage = (uid = 'co-1', bat = 'wb-bat-01') =>
+    testEnv.authenticatedContext(uid, { role: 'co', battalionId: bat }).storage();
+  const getAdamOfficerStorage = (uid = 'adam-1', bat = 'wb-bat-01') =>
+    testEnv.authenticatedContext(uid, { role: 'adjutant_officer', battalionId: bat }).storage();
+  const getSMStorage = (uid = 'sm-1', bat = 'wb-bat-01') =>
+    testEnv.authenticatedContext(uid, { role: 'sm', battalionId: bat }).storage();
+  const getStaffStorage = (uid = 'staff-1', bat = 'wb-bat-01') =>
+    testEnv.authenticatedContext(uid, { role: 'staff', battalionId: bat }).storage();
+  const getANOStorage = (uid = 'ano-1', bat = 'wb-bat-01', inst = 'inst-sxc-01') =>
+    testEnv.authenticatedContext(uid, { role: 'ano_cto', battalionId: bat, institutionId: inst }).storage();
+  const getCadetStorage = (uid = 'cadet-1', bat = 'wb-bat-01', inst = 'inst-sxc-01') =>
+    testEnv.authenticatedContext(uid, { role: 'cadet', battalionId: bat, institutionId: inst }).storage();
+  const getGuardianStorage = (uid = 'guardian-1', bat = 'wb-bat-01') =>
+    testEnv.authenticatedContext(uid, { role: 'guardian', battalionId: bat }).storage();
 
-  // Test payloads
+  // Payloads
+  const emptyData = Buffer.alloc(0);
   const validPng = Buffer.alloc(1024, 0x01);
   const validJpeg = Buffer.alloc(1024, 0x02);
   const validWebp = Buffer.alloc(1024, 0x03);
   const validGif = Buffer.alloc(1024, 0x04);
   const svgData = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>', 'utf8');
   const textData = Buffer.from('console.log("malicious")', 'utf8');
-  const over5MBData = Buffer.alloc(6 * 1024 * 1024, 0x05); // 6MB > 5MB ceiling
-  const exact5MBData = Buffer.alloc(5 * 1024 * 1024, 0x05); // exactly 5 MiB = 5,242,880 bytes
-  const under5MBMinus1Data = Buffer.alloc(5 * 1024 * 1024 - 1, 0x05); // 5 MiB - 1 = 5,242,879 bytes
-  const over5MBPlus1Data = Buffer.alloc(5 * 1024 * 1024 + 1, 0x05); // 5 MiB + 1 = 5,242,881 bytes
+  const binaryData = Buffer.from([0x4d, 0x5a, 0x90, 0x00]);
+  const over5MBData = Buffer.alloc(6 * 1024 * 1024, 0x05);
+  const exact5MBData = Buffer.alloc(5 * 1024 * 1024, 0x05);
+  const under5MBMinus1Data = Buffer.alloc(5 * 1024 * 1024 - 1, 0x05);
+  const over5MBPlus1Data = Buffer.alloc(5 * 1024 * 1024 + 1, 0x05);
 
-  // Helper to seed files using security rules bypass context
   async function seedFile(filePath: string, buffer: Buffer, contentType: string) {
     await testEnv.withSecurityRulesDisabled(async (context: any) => {
       const storage = context.storage();
-      const storageRef = ref(storage, filePath);
-      await uploadBytes(storageRef, buffer, { contentType });
+      await uploadBytes(ref(storage, filePath), buffer, { contentType });
     });
   }
 
   try {
-    // -------------------------------------------------------------
-    // A. AUTHENTICATION (Unauthenticated Access)
-    // -------------------------------------------------------------
-    await test('A.1: Unauthenticated avatar reads are denied', async () => {
+    // =========================================================================
+    // SECTION A: UNAUTHENTICATED & CANONICAL SEVEN-ROLE OWNER-ONLY MATRIX
+    // =========================================================================
+    console.log('--- SECTION A: Authentication & Canonical Role Owner-Only Matrix ---');
+
+    await test('A.1: Unauthenticated requests are denied across read, upload, delete, and list', async () => {
       await seedFile('profile-photos/cadet-1', validPng, 'image/png');
-      const storage = getUnauthStorage();
-      await assertFails(getBytes(ref(storage, 'profile-photos/cadet-1')));
+      const unauth = getUnauthStorage();
+      await assertFails(getBytes(ref(unauth, 'profile-photos/cadet-1')));
+      await assertFails(uploadBytes(ref(unauth, 'profile-photos/cadet-1'), validPng, { contentType: 'image/png' }));
+      await assertFails(deleteObject(ref(unauth, 'profile-photos/cadet-1')));
+      await assertFails(listAll(ref(unauth, 'profile-photos')));
     });
 
-    await test('A.2: Unauthenticated avatar uploads are denied', async () => {
-      const storage = getUnauthStorage();
-      await assertFails(uploadBytes(ref(storage, 'profile-photos/cadet-1'), validPng, { contentType: 'image/png' }));
+    const activeCanonicalRoles = [
+      { label: 'CO (co)', uid: 'co-own-1', getDb: () => getCOStorage('co-own-1', 'wb-bat-01') },
+      { label: 'Adam Officer (adjutant_officer)', uid: 'adam-own-1', getDb: () => getAdamOfficerStorage('adam-own-1', 'wb-bat-01') },
+      { label: 'Subedar Major (sm)', uid: 'sm-own-1', getDb: () => getSMStorage('sm-own-1', 'wb-bat-01') },
+      { label: 'Staff (staff)', uid: 'staff-own-1', getDb: () => getStaffStorage('staff-own-1', 'wb-bat-01') },
+      { label: 'ANO/CTO (ano_cto)', uid: 'ano-own-1', getDb: () => getANOStorage('ano-own-1', 'wb-bat-01', 'inst-sxc-01') },
+      { label: 'Cadet (cadet)', uid: 'cadet-own-1', getDb: () => getCadetStorage('cadet-own-1', 'wb-bat-01', 'inst-sxc-01') }
+    ];
+
+    for (const entry of activeCanonicalRoles) {
+      await test(`A.2 [${entry.label}]: Permitted own-avatar create, read, replace, and delete`, async () => {
+        const storage = entry.getDb();
+        const ownRef = ref(storage, `profile-photos/${entry.uid}`);
+        await assertSucceeds(uploadBytes(ownRef, validPng, { contentType: 'image/png' }));
+        await assertSucceeds(getBytes(ownRef));
+        await assertSucceeds(uploadBytes(ownRef, validJpeg, { contentType: 'image/jpeg' }));
+        await assertSucceeds(deleteObject(ownRef));
+      });
+    }
+
+    await test('A.3 [Guardian]: Guardian is strictly denied for create, read, replace, delete, and list (even own UID)', async () => {
+      await seedFile('profile-photos/guardian-1', validPng, 'image/png');
+      const gStorage = getGuardianStorage('guardian-1', 'wb-bat-01');
+      await assertFails(getBytes(ref(gStorage, 'profile-photos/guardian-1')));
+      await assertFails(getBytes(ref(gStorage, 'profile-photos/cadet-1')));
+      await assertFails(uploadBytes(ref(gStorage, 'profile-photos/guardian-1'), validPng, { contentType: 'image/png' }));
+      await assertFails(uploadBytes(ref(gStorage, 'profile-photos/guardian-new'), validPng, { contentType: 'image/png' }));
+      await assertFails(deleteObject(ref(gStorage, 'profile-photos/guardian-1')));
+      await assertFails(deleteObject(ref(gStorage, 'profile-photos/cadet-1')));
+      await assertFails(listAll(ref(gStorage, 'profile-photos')));
+      await assertFails(listAll(ref(gStorage, 'profile-photos/guardian-1')));
     });
 
-    await test('A.3: Unauthenticated avatar deletes are denied', async () => {
-      const storage = getUnauthStorage();
-      await assertFails(deleteObject(ref(storage, 'profile-photos/cadet-1')));
+    // =========================================================================
+    // SECTION B: OBSOLETE, BACKDOOR & INVALID ROLE REJECTION
+    // =========================================================================
+    console.log('\n--- SECTION B: Obsolete, Backdoor & Invalid Role Rejection ---');
+
+    const rejectedRoles = [
+      { label: 'Obsolete admin', uid: 'admin-legacy', claims: { role: 'admin', battalionId: 'wb-bat-01' } },
+      { label: 'Obsolete manager', uid: 'mgr-legacy', claims: { role: 'manager', battalionId: 'wb-bat-01' } },
+      { label: 'Backdoor owner', uid: 'owner-bad', claims: { role: 'owner', battalionId: 'wb-bat-01' } },
+      { label: 'Backdoor superadmin', uid: 'sa-bad', claims: { role: 'superadmin', battalionId: 'wb-bat-01' } },
+      { label: 'Invalid role', uid: 'invalid-role-1', claims: { role: 'battalion_director', battalionId: 'wb-bat-01' } },
+      { label: 'Missing role claim', uid: 'no-role-1', claims: { battalionId: 'wb-bat-01' } }
+    ];
+
+    for (const r of rejectedRoles) {
+      await test(`B.1 [${r.label}]: Denied own-avatar create/read/delete and cross-user read/delete`, async () => {
+        await seedFile(`profile-photos/${r.uid}`, validPng, 'image/png');
+        const storage = testEnv.authenticatedContext(r.uid, r.claims).storage();
+        await assertFails(uploadBytes(ref(storage, `profile-photos/${r.uid}`), validPng, { contentType: 'image/png' }));
+        await assertFails(getBytes(ref(storage, `profile-photos/${r.uid}`)));
+        await assertFails(deleteObject(ref(storage, `profile-photos/${r.uid}`)));
+        await assertFails(getBytes(ref(storage, 'profile-photos/cadet-1')));
+        await assertFails(deleteObject(ref(storage, 'profile-photos/cadet-1')));
+      });
+    }
+
+    // =========================================================================
+    // SECTION C: SCOPE CLAIMS & STRICT OWNER-ONLY CROSS-USER ISOLATION
+    // =========================================================================
+    console.log('\n--- SECTION C: Scope Validation & Cross-User Isolation ---');
+
+    await test('C.1: Missing or empty battalionId claim fails closed for all roles', async () => {
+      await seedFile('profile-photos/co-no-bat', validPng, 'image/png');
+      const coNoBat = testEnv.authenticatedContext('co-no-bat', { role: 'co' }).storage();
+      const coEmptyBat = testEnv.authenticatedContext('co-empty-bat', { role: 'co', battalionId: '' }).storage();
+      const smNoBat = testEnv.authenticatedContext('sm-no-bat', { role: 'sm' }).storage();
+
+      await assertFails(getBytes(ref(coNoBat, 'profile-photos/co-no-bat')));
+      await assertFails(uploadBytes(ref(coNoBat, 'profile-photos/co-no-bat'), validPng, { contentType: 'image/png' }));
+      await assertFails(deleteObject(ref(coNoBat, 'profile-photos/co-no-bat')));
+      await assertFails(uploadBytes(ref(coEmptyBat, 'profile-photos/co-empty-bat'), validPng, { contentType: 'image/png' }));
+      await assertFails(uploadBytes(ref(smNoBat, 'profile-photos/sm-no-bat'), validPng, { contentType: 'image/png' }));
     });
 
-    // -------------------------------------------------------------
-    // B. OWNERSHIP & CADET PRIVACY
-    // -------------------------------------------------------------
-    await test('B.1: Cadet can upload own avatar', async () => {
-      const storage = getCadetStorage('cadet-1');
-      await assertSucceeds(uploadBytes(ref(storage, 'profile-photos/cadet-1'), validPng, { contentType: 'image/png' }));
+    await test('C.2: Missing or empty institutionId claim fails closed for ANO/CTO and Cadet', async () => {
+      await seedFile('profile-photos/ano-no-inst', validPng, 'image/png');
+      const anoNoInst = testEnv.authenticatedContext('ano-no-inst', { role: 'ano_cto', battalionId: 'wb-bat-01' }).storage();
+      const anoEmptyInst = testEnv.authenticatedContext('ano-empty-inst', { role: 'ano_cto', battalionId: 'wb-bat-01', institutionId: '' }).storage();
+      const cadetNoInst = testEnv.authenticatedContext('cadet-no-inst', { role: 'cadet', battalionId: 'wb-bat-01' }).storage();
+      const cadetEmptyInst = testEnv.authenticatedContext('cadet-empty-inst', { role: 'cadet', battalionId: 'wb-bat-01', institutionId: '' }).storage();
+
+      await assertFails(getBytes(ref(anoNoInst, 'profile-photos/ano-no-inst')));
+      await assertFails(uploadBytes(ref(anoNoInst, 'profile-photos/ano-no-inst'), validPng, { contentType: 'image/png' }));
+      await assertFails(uploadBytes(ref(anoEmptyInst, 'profile-photos/ano-empty-inst'), validPng, { contentType: 'image/png' }));
+      await assertFails(uploadBytes(ref(cadetNoInst, 'profile-photos/cadet-no-inst'), validPng, { contentType: 'image/png' }));
+      await assertFails(uploadBytes(ref(cadetEmptyInst, 'profile-photos/cadet-empty-inst'), validPng, { contentType: 'image/png' }));
     });
 
-    await test('B.2: Cadet can read own avatar', async () => {
-      const storage = getCadetStorage('cadet-1');
-      await assertSucceeds(getBytes(ref(storage, 'profile-photos/cadet-1')));
+    await test('C.3: Cross-user avatar read, upload, replacement, and deletion are denied for ALL roles (including CO & Adam Officer)', async () => {
+      await seedFile('profile-photos/cadet-target', validPng, 'image/png');
+
+      const callers = [
+        getCOStorage('co-1', 'wb-bat-01'),
+        getAdamOfficerStorage('adam-1', 'wb-bat-01'),
+        getSMStorage('sm-1', 'wb-bat-01'),
+        getStaffStorage('staff-1', 'wb-bat-01'),
+        getANOStorage('ano-1', 'wb-bat-01', 'inst-sxc-01'),
+        getCadetStorage('cadet-other', 'wb-bat-01', 'inst-sxc-01'),
+        getGuardianStorage('guardian-1', 'wb-bat-01')
+      ];
+
+      for (const callerStorage of callers) {
+        await assertFails(getBytes(ref(callerStorage, 'profile-photos/cadet-target')));
+        await assertFails(uploadBytes(ref(callerStorage, 'profile-photos/cadet-target'), validJpeg, { contentType: 'image/jpeg' }));
+        await assertFails(uploadBytes(ref(callerStorage, 'profile-photos/brand-new-other'), validPng, { contentType: 'image/png' }));
+        await assertFails(deleteObject(ref(callerStorage, 'profile-photos/cadet-target')));
+      }
     });
 
-    await test('B.3: Cadet can replace (update) own avatar', async () => {
-      const storage = getCadetStorage('cadet-1');
-      await assertSucceeds(uploadBytes(ref(storage, 'profile-photos/cadet-1'), validJpeg, { contentType: 'image/jpeg' }));
+    // =========================================================================
+    // SECTION D: OBJECT LISTING DENIAL
+    // =========================================================================
+    console.log('\n--- SECTION D: Object Listing Denial ---');
+
+    await test('D.1: Listing profile-photos prefix is denied for all roles', async () => {
+      await assertFails(listAll(ref(getCOStorage('co-1', 'wb-bat-01'), 'profile-photos')));
+      await assertFails(listAll(ref(getAdamOfficerStorage('adam-1', 'wb-bat-01'), 'profile-photos')));
+      await assertFails(listAll(ref(getCadetStorage('cadet-1', 'wb-bat-01', 'inst-sxc-01'), 'profile-photos')));
+      await assertFails(list(ref(getCOStorage('co-1', 'wb-bat-01'), 'profile-photos'), { maxResults: 10 }));
     });
 
-    await test('B.4: Cadet cannot read another cadet\'s avatar (private access)', async () => {
-      const storage = getCadetStorage('cadet-2');
-      await assertFails(getBytes(ref(storage, 'profile-photos/cadet-1')));
+    await test('D.2: Listing an individual user avatar path is denied even for the owner or CO', async () => {
+      const cadetStorage = getCadetStorage('cadet-1', 'wb-bat-01', 'inst-sxc-01');
+      const coStorage = getCOStorage('co-1', 'wb-bat-01');
+      await assertFails(listAll(ref(cadetStorage, 'profile-photos/cadet-1')));
+      await assertFails(list(ref(cadetStorage, 'profile-photos/cadet-1'), { maxResults: 5 }));
+      await assertFails(listAll(ref(coStorage, 'profile-photos/co-1')));
+      await assertFails(listAll(ref(coStorage, 'profile-photos/cadet-1')));
     });
 
-    await test('B.5: Cadet cannot upload to another user\'s path', async () => {
-      const storage = getCadetStorage('cadet-1');
-      await assertFails(uploadBytes(ref(storage, 'profile-photos/cadet-2'), validPng, { contentType: 'image/png' }));
+    // =========================================================================
+    // SECTION E: FILE TYPE, SIZE BOUNDARY & CUSTOM METADATA VALIDATION
+    // =========================================================================
+    console.log('\n--- SECTION E: File, Size & Metadata Validation ---');
+
+    await test('E.1: Valid JPEG, PNG, WebP, and GIF uploads succeed for authorized owner', async () => {
+      const cadetStorage = getCadetStorage('cadet-mime', 'wb-bat-01', 'inst-sxc-01');
+      const target = ref(cadetStorage, 'profile-photos/cadet-mime');
+      await assertSucceeds(uploadBytes(target, validJpeg, { contentType: 'image/jpeg' }));
+      await assertSucceeds(uploadBytes(target, validPng, { contentType: 'image/png' }));
+      await assertSucceeds(uploadBytes(target, validWebp, { contentType: 'image/webp' }));
+      await assertSucceeds(uploadBytes(target, validGif, { contentType: 'image/gif' }));
     });
 
-    await test('B.6: Cadet cannot replace another user\'s avatar', async () => {
-      await seedFile('profile-photos/cadet-2', validPng, 'image/png');
-      const storage = getCadetStorage('cadet-1');
-      await assertFails(uploadBytes(ref(storage, 'profile-photos/cadet-2'), validJpeg, { contentType: 'image/jpeg' }));
+    await test('E.2: SVG, HTML, PDF, and unsupported content types are rejected', async () => {
+      const cadetStorage = getCadetStorage('cadet-badmime', 'wb-bat-01', 'inst-sxc-01');
+      const target = ref(cadetStorage, 'profile-photos/cadet-badmime');
+      await assertFails(uploadBytes(target, svgData, { contentType: 'image/svg+xml' }));
+      await assertFails(uploadBytes(target, textData, { contentType: 'text/html' }));
+      await assertFails(uploadBytes(target, textData, { contentType: 'application/pdf' }));
+      await assertFails(uploadBytes(target, binaryData, { contentType: 'application/octet-stream' }));
     });
 
-    await test('B.7: Cadet cannot delete another user\'s avatar', async () => {
-      const storage = getCadetStorage('cadet-1');
-      await assertFails(deleteObject(ref(storage, 'profile-photos/cadet-2')));
+    await test('E.3: Zero-byte file upload is rejected', async () => {
+      const cadetStorage = getCadetStorage('cadet-zero', 'wb-bat-01', 'inst-sxc-01');
+      await assertFails(uploadBytes(ref(cadetStorage, 'profile-photos/cadet-zero'), emptyData, { contentType: 'image/png' }));
     });
 
-    // -------------------------------------------------------------
-    // C. STAFF ACCESS & MODERATION
-    // -------------------------------------------------------------
-    await test('C.1: Administrator can read any user avatar', async () => {
-      const storage = getAdminStorage('admin-1');
-      await assertSucceeds(getBytes(ref(storage, 'profile-photos/cadet-1')));
+    await test('E.4: Size boundaries — 5 MiB - 1 byte accepted; exactly 5 MiB and > 5 MiB rejected', async () => {
+      const cadetStorage = getCadetStorage('cadet-size', 'wb-bat-01', 'inst-sxc-01');
+      const target = ref(cadetStorage, 'profile-photos/cadet-size');
+      await assertSucceeds(uploadBytes(target, under5MBMinus1Data, { contentType: 'image/png' }));
+      await assertFails(uploadBytes(target, exact5MBData, { contentType: 'image/png' }));
+      await assertFails(uploadBytes(target, over5MBPlus1Data, { contentType: 'image/png' }));
+      await assertFails(uploadBytes(target, over5MBData, { contentType: 'image/png' }));
     });
 
-    await test('C.2: Manager can read any user avatar', async () => {
-      const storage = getManagerStorage('mgr-1');
-      await assertSucceeds(getBytes(ref(storage, 'profile-photos/cadet-1')));
+    await test('E.5: Arbitrary custom metadata is rejected on create and updateMetadata', async () => {
+      const cadetStorage = getCadetStorage('cadet-meta', 'wb-bat-01', 'inst-sxc-01');
+      const target = ref(cadetStorage, 'profile-photos/cadet-meta');
+
+      // Custom metadata on create rejected
+      await assertFails(uploadBytes(target, validPng, {
+        contentType: 'image/png',
+        customMetadata: { spoofedBattalionId: 'dl-bat-02' }
+      }));
+
+      // Valid clean upload succeeds
+      await assertSucceeds(uploadBytes(target, validPng, { contentType: 'image/png' }));
+
+      // Arbitrary custom metadata injection on updateBytes / updateMetadata rejected
+      await assertFails(uploadBytes(target, validJpeg, {
+        contentType: 'image/jpeg',
+        customMetadata: { unauthorizedFlag: 'true' }
+      }));
+      await assertFails(updateMetadata(target, {
+        customMetadata: { spoofedRole: 'co' }
+      }));
     });
 
-    await test('C.3: Administrator cannot upload into another user\'s folder', async () => {
-      const storage = getAdminStorage('admin-1');
-      await assertFails(uploadBytes(ref(storage, 'profile-photos/cadet-1'), validPng, { contentType: 'image/png' }));
+    await test('E.6: Owner delete executes cleanly without request.resource null errors', async () => {
+      await seedFile('profile-photos/co-del', validPng, 'image/png');
+      await assertSucceeds(deleteObject(ref(getCOStorage('co-del', 'wb-bat-01'), 'profile-photos/co-del')));
     });
 
-    await test('C.4: Manager cannot upload into another user\'s folder', async () => {
-      const storage = getManagerStorage('mgr-1');
-      await assertFails(uploadBytes(ref(storage, 'profile-photos/cadet-1'), validPng, { contentType: 'image/png' }));
+    // =========================================================================
+    // SECTION F: DEFAULT DENY FOR UNMAPPED, NESTED & EVIDENCE PATHS
+    // =========================================================================
+    console.log('\n--- SECTION F: Default Deny & Blocked Evidence Paths ---');
+
+    await test('F.1: Unmapped and nested paths under profile-photos are denied', async () => {
+      const coStorage = getCOStorage('co-1', 'wb-bat-01');
+      const cadetStorage = getCadetStorage('cadet-1', 'wb-bat-01', 'inst-sxc-01');
+      await assertFails(uploadBytes(ref(coStorage, 'profile-photos/co-1/nested/avatar.png'), validPng, { contentType: 'image/png' }));
+      await assertFails(uploadBytes(ref(cadetStorage, 'profile-photos/cadet-1/nested/avatar.png'), validPng, { contentType: 'image/png' }));
+      await assertFails(uploadBytes(ref(coStorage, 'public/banner.png'), validPng, { contentType: 'image/png' }));
+      await assertFails(getBytes(ref(coStorage, 'public/banner.png')));
     });
 
-    await test('C.5: Administrator can delete another user\'s avatar for moderation', async () => {
-      await seedFile('profile-photos/cadet-for-admin-mod', validPng, 'image/png');
-      const storage = getAdminStorage('admin-1');
-      await assertSucceeds(deleteObject(ref(storage, 'profile-photos/cadet-for-admin-mod')));
-    });
+    await test('F.2: Evidence, documents, tasks, training, camps, events, and duty paths remain strictly denied', async () => {
+      const coStorage = getCOStorage('co-1', 'wb-bat-01');
+      const cadetStorage = getCadetStorage('cadet-1', 'wb-bat-01', 'inst-sxc-01');
 
-    await test('C.6: Manager can delete another user\'s avatar for moderation', async () => {
-      await seedFile('profile-photos/cadet-for-mgr-mod', validPng, 'image/png');
-      const storage = getManagerStorage('mgr-1');
-      await assertSucceeds(deleteObject(ref(storage, 'profile-photos/cadet-for-mgr-mod')));
-    });
+      const blockedPaths = [
+        'evidence/wb-bat-01/camp-1/photo.png',
+        'documents/wb-bat-01/cadet-1/cert.png',
+        'tasks/task-1/proof.png',
+        'training/drill-1/clip.png',
+        'camps/camp-1/roster.png',
+        'events/event-1/parade.png',
+        'duty/duty-1/report.png'
+      ];
 
-    await test('C.7: Cadets cannot exercise staff moderation permissions', async () => {
-      const storage = getCadetStorage('cadet-1');
-      await assertFails(deleteObject(ref(storage, 'profile-photos/cadet-2')));
-    });
-
-    await test('C.8: Unauthenticated or non-claim role spoofing does not grant staff permissions', async () => {
-      const spoofedStorage = testEnv.authenticatedContext('attacker-1', { role: 'cadet' }).storage();
-      await assertFails(getBytes(ref(spoofedStorage, 'profile-photos/cadet-1')));
-    });
-
-    // -------------------------------------------------------------
-    // D. FILE VALIDATION & RESTRICTIONS
-    // -------------------------------------------------------------
-    await test('D.1: Valid JPEG upload succeeds', async () => {
-      const storage = getCadetStorage('cadet-1');
-      await assertSucceeds(uploadBytes(ref(storage, 'profile-photos/cadet-1'), validJpeg, { contentType: 'image/jpeg' }));
-    });
-
-    await test('D.2: Valid PNG upload succeeds', async () => {
-      const storage = getCadetStorage('cadet-1');
-      await assertSucceeds(uploadBytes(ref(storage, 'profile-photos/cadet-1'), validPng, { contentType: 'image/png' }));
-    });
-
-    await test('D.3: Valid WebP upload succeeds', async () => {
-      const storage = getCadetStorage('cadet-1');
-      await assertSucceeds(uploadBytes(ref(storage, 'profile-photos/cadet-1'), validWebp, { contentType: 'image/webp' }));
-    });
-
-    await test('D.4: Valid GIF upload succeeds', async () => {
-      const storage = getCadetStorage('cadet-1');
-      await assertSucceeds(uploadBytes(ref(storage, 'profile-photos/cadet-1'), validGif, { contentType: 'image/gif' }));
-    });
-
-    await test('D.5: SVG upload is rejected (anti-XSS)', async () => {
-      const storage = getCadetStorage('cadet-1');
-      await assertFails(uploadBytes(ref(storage, 'profile-photos/cadet-1'), svgData, { contentType: 'image/svg+xml' }));
-    });
-
-    await test('D.6: Unsupported content types are rejected', async () => {
-      const storage = getCadetStorage('cadet-1');
-      await assertFails(uploadBytes(ref(storage, 'profile-photos/cadet-1'), textData, { contentType: 'text/html' }));
-      await assertFails(uploadBytes(ref(storage, 'profile-photos/cadet-1'), textData, { contentType: 'application/pdf' }));
-    });
-
-    await test('D.7: Files exceeding 5MB size limit are rejected', async () => {
-      const storage = getCadetStorage('cadet-1');
-      await assertFails(uploadBytes(ref(storage, 'profile-photos/cadet-1'), over5MBData, { contentType: 'image/png' }));
-    });
-
-    await test('D.7a: Boundary check - file of exactly 5 MiB is rejected', async () => {
-      const storage = getCadetStorage('cadet-1');
-      await assertFails(uploadBytes(ref(storage, 'profile-photos/cadet-1'), exact5MBData, { contentType: 'image/png' }));
-    });
-
-    await test('D.7b: Boundary check - file of 5 MiB minus 1 byte is accepted', async () => {
-      const storage = getCadetStorage('cadet-1');
-      await assertSucceeds(uploadBytes(ref(storage, 'profile-photos/cadet-1'), under5MBMinus1Data, { contentType: 'image/png' }));
-    });
-
-    await test('D.7c: Boundary check - file of 5 MiB plus 1 byte is rejected', async () => {
-      const storage = getCadetStorage('cadet-1');
-      await assertFails(uploadBytes(ref(storage, 'profile-photos/cadet-1'), over5MBPlus1Data, { contentType: 'image/png' }));
-    });
-
-    await test('D.8: Unknown Storage paths are denied by default', async () => {
-      const storage = getAdminStorage('admin-1');
-      await assertFails(uploadBytes(ref(storage, 'documents/doc-1.pdf'), validPng, { contentType: 'image/png' }));
-      await assertFails(getBytes(ref(storage, 'documents/doc-1.pdf')));
-    });
-
-    await test('D.9: Arbitrary nested subpaths under profile-photos are rejected', async () => {
-      const storage = getCadetStorage('cadet-1');
-      await assertFails(uploadBytes(ref(storage, 'profile-photos/cadet-1/nested/avatar.png'), validPng, { contentType: 'image/png' }));
-    });
-
-    // -------------------------------------------------------------
-    // E. DELETE BEHAVIOR & NULL-SAFETY
-    // -------------------------------------------------------------
-    await test('E.1: Owner can delete their own avatar', async () => {
-      await seedFile('profile-photos/cadet-del', validPng, 'image/png');
-      const storage = getCadetStorage('cadet-del');
-      await assertSucceeds(deleteObject(ref(storage, 'profile-photos/cadet-del')));
-    });
-
-    await test('E.2: Delete rule operates safely without request.resource evaluation crashes', async () => {
-      await seedFile('profile-photos/cadet-del-2', validPng, 'image/png');
-      const adminStorage = getAdminStorage('admin-1');
-      // Admin delete exercises staff branch of delete rule with request.resource == null
-      await assertSucceeds(deleteObject(ref(adminStorage, 'profile-photos/cadet-del-2')));
+      for (const p of blockedPaths) {
+        await assertFails(uploadBytes(ref(coStorage, p), validPng, { contentType: 'image/png' }));
+        await assertFails(uploadBytes(ref(cadetStorage, p), validPng, { contentType: 'image/png' }));
+        await assertFails(getBytes(ref(coStorage, p)));
+      }
     });
 
   } finally {

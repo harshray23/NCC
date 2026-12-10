@@ -10,10 +10,10 @@ import { Label } from "@/components/ui/label"
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar"
 import { useToast } from "@/hooks/use-toast"
 import { useUser, useFirestore, useDoc, useStorage } from "@/firebase"
-import { doc, updateDoc } from "firebase/firestore"
+import { doc, updateDoc, serverTimestamp } from "firebase/firestore"
 import { ref, uploadBytesResumable } from "firebase/storage"
-import { useAvatarUrl } from "@/hooks/use-avatar-url"
-import type { User as UserDef } from "@/lib/definitions"
+import { useAvatarUrl, validateAvatarFile, AVATAR_ACCEPT_ATTRIBUTE } from "@/hooks/use-avatar-url"
+import type { User as UserDef, PrivateUserProfile } from "@/lib/definitions"
 import { Shield, User, Smartphone, Mail, Hash, Lock, Camera, Loader2, Building2, MapPin, CreditCard, Users2 } from "lucide-react"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Progress } from "@/components/ui/progress"
@@ -26,16 +26,17 @@ export default function CadetProfilePage() {
   const storage = useStorage();
   
   const cadetPath = authUser?.uid ? `users/${authUser.uid}` : '';
+  const privateProfilePath = authUser?.uid ? `privateProfiles/${authUser.uid}` : '';
   const { data: cadet, loading: cadetLoading } = useDoc<UserDef>(cadetPath);
+  const { data: privateProfile, loading: privateProfileLoading } = useDoc<PrivateUserProfile>(privateProfilePath);
 
   // Form states
-  const [email, setEmail] = React.useState("");
+  const authEmail = authUser?.email || "";
   const [phone, setPhone] = React.useState("");
   const [displayName, setDisplayName] = React.useState("");
   const [collegeName, setCollegeName] = React.useState("");
   const [rank, setRank] = React.useState("");
   const [address, setAddress] = React.useState("");
-  const [aadharNumber, setAadharNumber] = React.useState("");
   const [guardianName, setGuardianName] = React.useState("");
   
   const fileInputRef = React.useRef<HTMLInputElement>(null);
@@ -56,27 +57,27 @@ export default function CadetProfilePage() {
   }, [previewUrl]);
 
   React.useEffect(() => {
-    if (cadet) {
-      setEmail(cadet.email || "");
-      setPhone(cadet.phone || "");
-      setDisplayName(cadet.displayName || "");
-      setCollegeName(cadet.collegeName || "");
-      setRank(cadet.rank || "CDT");
-      setAddress(cadet.address || "");
-      setAadharNumber(cadet.aadharNumber || "");
-      setGuardianName(cadet.guardianName || "");
+    if (cadet || privateProfile) {
+      setPhone(privateProfile?.phone ?? cadet?.phone ?? "");
+      setDisplayName(cadet?.displayName || "");
+      setCollegeName(cadet?.collegeName || "");
+      setRank(cadet?.rank || "CDT");
+      setAddress(privateProfile?.address ?? cadet?.address ?? "");
+      setGuardianName(privateProfile?.guardianName ?? cadet?.guardianName ?? "");
     }
-  }, [cadet]);
+  }, [cadet, privateProfile]);
 
   const handleFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (file) {
-      if (file.size >= 5 * 1024 * 1024) {
+      const validation = validateAvatarFile(file);
+      if (!validation.valid) {
         toast({
           variant: "destructive",
-          title: "ENCRYPTION LIMIT EXCEEDED",
-          description: "File size must be under 5MB for secure transmission.",
+          title: validation.title,
+          description: validation.description,
         });
+        event.target.value = "";
         return;
       }
       if (previewUrl) {
@@ -92,6 +93,17 @@ export default function CadetProfilePage() {
     if (!authUser || !firestore || !storage) {
       toast({ variant: "destructive", title: "AUTH ERROR", description: "Identity verification failed." });
       return;
+    }
+    if (selectedFile) {
+      const validation = validateAvatarFile(selectedFile);
+      if (!validation.valid) {
+        toast({
+          variant: "destructive",
+          title: validation.title,
+          description: validation.description,
+        });
+        return;
+      }
     }
     setIsSaving(true);
     setUploadProgress(0);
@@ -126,18 +138,26 @@ export default function CadetProfilePage() {
       const userDocRef = doc(firestore, "users", authUser.uid);
       await updateDoc(userDocRef, {
         displayName,
-        email,
-        phone,
         collegeName,
-        address,
-        guardianName,
         avatarUrl: finalAvatarUrl,
-        updatedAt: new Date().toISOString()
+        updatedAt: serverTimestamp(),
       });
+
+      if (privateProfile) {
+        const privateDocRef = doc(firestore, "privateProfiles", authUser.uid);
+        await updateDoc(privateDocRef, {
+          phone,
+          address,
+          guardianName,
+          updatedAt: serverTimestamp(),
+        });
+      }
 
       toast({
         title: "DOSSIER UPDATED",
-        description: "Personnel records have been securely modified.",
+        description: privateProfile
+          ? "Personnel records have been securely modified."
+          : "Operational profile updated. Personal contact fields await private-profile provisioning.",
       });
       if (previewUrl) {
         URL.revokeObjectURL(previewUrl);
@@ -156,7 +176,7 @@ export default function CadetProfilePage() {
     }
   };
 
-  if (authLoading || (authUser && !cadetPath) || (cadetPath && cadetLoading)) {
+  if (authLoading || (authUser && !cadetPath) || (cadetPath && cadetLoading) || (privateProfilePath && privateProfileLoading)) {
     return (
       <div className="space-y-10">
         <PageHeader title="AUTHORIZING ACCESS" description="Synchronizing with central command..." />
@@ -244,7 +264,7 @@ export default function CadetProfilePage() {
               Update Identification
             </Button>
           </div>
-          <Input id="picture" type="file" className="hidden" ref={fileInputRef} onChange={handleFileChange} accept="image/*" />
+          <Input id="picture" type="file" className="hidden" ref={fileInputRef} onChange={handleFileChange} accept={AVATAR_ACCEPT_ATTRIBUTE} />
         </Card>
 
         <Card className="lg:col-span-2 border-white/5 bg-black/40 backdrop-blur-md">
@@ -303,15 +323,11 @@ export default function CadetProfilePage() {
             <div className="grid gap-8 md:grid-cols-2">
               <div className="space-y-2">
                 <Label htmlFor="email" className="text-[10px] font-black uppercase tracking-widest text-muted-foreground/60 flex items-center gap-2">
-                  <Mail className="h-3 w-3" /> Secure Email
+                  <Mail className="h-3 w-3" /> Secure Email (Auth Managed)
                 </Label>
-                <Input 
-                  id="email" 
-                  type="email" 
-                  value={email} 
-                  onChange={(e) => setEmail(e.target.value)}
-                  className="bg-white/5 border-white/10 h-11 focus:border-primary/50 text-sm"
-                />
+                <div className="h-11 px-3 flex items-center bg-white/5 border border-white/10 rounded font-mono text-xs text-white/50 truncate">
+                  {authEmail || 'NOT AVAILABLE'}
+                </div>
               </div>
               <div className="space-y-2">
                 <Label htmlFor="phone" className="text-[10px] font-black uppercase tracking-widest text-muted-foreground/60 flex items-center gap-2">
@@ -341,14 +357,6 @@ export default function CadetProfilePage() {
                   onChange={(e) => setGuardianName(e.target.value)}
                   className="bg-white/5 border-white/10 h-11 focus:border-primary/50 text-sm"
                 />
-              </div>
-              <div className="space-y-2">
-                <Label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground/60 flex items-center gap-2">
-                  <CreditCard className="h-3 w-3" /> Aadhaar Verification (Masked)
-                </Label>
-                <div className="h-11 px-3 flex items-center bg-white/5 border border-white/10 rounded font-mono text-xs text-white/50">
-                  {cadet.aadharNumber ? cadet.aadharNumber.replace(/\d(?=\d{4})/g, "•") : 'NOT ON FILE — CONTACT ADMIN'}
-                </div>
               </div>
             </div>
 

@@ -21,9 +21,13 @@ export default function CadetDashboardPage() {
   const cadetPath = authUser?.uid ? `users/${authUser.uid}` : '';
   const { data: profile, loading: profileLoading } = useDoc<UserDef>(cadetPath);
 
-  const { data: registrations, loading: regsLoading } = useCollection<CampRegistration>("registrations", {
-    q: (ref) => query(ref, where('uid', '==', authUser?.uid || ''))
-  });
+  const cadetUid = authUser?.uid;
+  const { data: registrations, loading: regsLoading } = useCollection<CampRegistration>(
+    cadetUid ? "registrations" : "",
+    {
+      q: (ref) => query(ref, where('uid', '==', cadetUid))
+    }
+  );
 
   const cadetBattalionId = profile?.battalionId;
 

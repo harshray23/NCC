@@ -51,6 +51,12 @@ export const CreateCadetInputSchema = z.object({
     .min(8, 'Access password must be at least 8 characters.')
     .max(128, 'Password exceeds maximum length.')
     .describe("The initial password for the cadet."),
+  phone: z
+    .string()
+    .trim()
+    .max(25, 'Phone number cannot exceed 25 characters.')
+    .optional()
+    .describe("Optional contact phone number stored exclusively in the private profile."),
   institutionId: z
     .string()
     .trim()
@@ -84,8 +90,9 @@ const createCadetFlow = ai.defineFlow(
       throw new Error('COMMAND_INITIALIZATION_ERROR: Secure services unavailable.');
     }
 
-    const { displayName, regimentalNumber, year, dept, password, institutionId } = input;
+    const { displayName, regimentalNumber, year, dept, password, phone, institutionId } = input;
     const normalizedRegNo = regimentalNumber.trim().toUpperCase();
+    const cleanPhone = typeof phone === 'string' ? phone.trim() : '';
     const serverTimestamp = FieldValue.serverTimestamp();
 
     // 2. Authoritative Institution Resolution (Must occur BEFORE account provisioning)
@@ -142,12 +149,13 @@ const createCadetFlow = ai.defineFlow(
       throw new Error('REGISTRATION_CONFLICT: A cadet dossier with this regimental number already exists.');
     }
 
-    // 5. Create user in Firebase Authentication
+    // 5. Create user in Firebase Authentication (only after all pre-flight checks succeed)
     const userRecord = await auth.createUser({
       email,
       password,
       displayName,
     });
+    const createdFreshAuthUser = Boolean(userRecord?.uid);
 
     try {
       // 6. Authoritatively assign custom claims from server side with validated operational scopes
@@ -158,28 +166,40 @@ const createCadetFlow = ai.defineFlow(
       };
       await auth.setCustomUserClaims(userRecord.uid, cadetScope);
 
-      // 7. Create corresponding user dossier in Firestore
-      await db.collection('users').doc(userRecord.uid).set({
+      // 7. Atomically commit separated operational (/users) and private (/privateProfiles) records
+      const operationalUserDoc = {
+        id: userRecord.uid,
         displayName,
-        email,
+        role: 'cadet' as const,
         regimentalNumber: normalizedRegNo,
-        role: 'cadet',
         battalionId: cadetScope.battalionId,
         institutionId: cadetScope.institutionId,
         year,
         dept,
-        rank: 'CDT', // Initial rank; only command officers can promote
-        phone: '',
+        rank: 'CDT' as const, // Initial rank; only command officers can promote
         createdAt: serverTimestamp,
         updatedAt: serverTimestamp,
-      });
+      };
 
-      // 8. Record immutable security audit event
+      const privateProfileDoc: Record<string, any> = {
+        id: userRecord.uid,
+        battalionId: cadetScope.battalionId,
+        updatedAt: serverTimestamp,
+      };
+      if (cleanPhone.length > 0) {
+        privateProfileDoc.phone = cleanPhone;
+      }
+
+      const batch = db.batch();
+      batch.set(db.collection('users').doc(userRecord.uid), operationalUserDoc);
+      batch.set(db.collection('privateProfiles').doc(userRecord.uid), privateProfileDoc);
+      await batch.commit();
+
+      // 8. Record immutable security audit event (zero sensitive personal values logged)
       await logAuditEvent(caller.uid, 'CADET_ENROLLED', userRecord.uid, {
         regimentalNumber: normalizedRegNo,
         battalionId: cadetScope.battalionId,
         institutionId: cadetScope.institutionId,
-        enrolledBy: caller.email || caller.uid,
         callerRole: caller.role,
       });
 
@@ -190,12 +210,14 @@ const createCadetFlow = ai.defineFlow(
     } catch (err: any) {
       console.error('CADET_PROVISIONING_PARTIAL_FAILURE:', err.message);
 
-      // Compensating transaction: Clean up newly created Auth record to prevent orphaned unconfigured accounts
-      try {
-        await auth.deleteUser(userRecord.uid);
-      } catch (cleanupErr: any) {
-        console.error('COMPENSATING_CLEANUP_FAILED: Failed to remove orphaned Auth user:', cleanupErr.message);
-        await auth.updateUser(userRecord.uid, { disabled: true }).catch(() => {});
+      // Compensating transaction: Only delete the newly created Auth record, never an unrelated pre-existing account
+      if (createdFreshAuthUser && userRecord?.uid) {
+        try {
+          await auth.deleteUser(userRecord.uid);
+        } catch (cleanupErr: any) {
+          console.error('COMPENSATING_CLEANUP_FAILED: Failed to remove newly created Auth user:', cleanupErr.message);
+          await auth.updateUser(userRecord.uid, { disabled: true }).catch(() => {});
+        }
       }
 
       throw new Error('PROVISIONING_FAILED: Failed to complete cadet enrollment. Please try again.');

@@ -84,6 +84,7 @@ async function runAuthSuite() {
         }),
       }),
       doc: (docId: string) => ({
+        _path: `${name}/${docId}`,
         set: async (data: any) => {
           mockDbStorage.set(`${name}/${docId}`, data);
         },
@@ -93,9 +94,26 @@ async function runAuthSuite() {
         }),
       }),
       add: async (data: any) => {
-        mockDbStorage.set(`${name}/${Date.now()}`, data);
+        mockDbStorage.set(`${name}/${Date.now()}-${Math.random()}`, data);
       },
     }),
+    batch: () => {
+      const ops: Array<{ path: string; data: any }> = [];
+      return {
+        set: (docRef: any, data: any) => {
+          ops.push({ path: docRef._path, data });
+        },
+        commit: async () => {
+          if ((mockDb as any)._failNextBatchCommit) {
+            (mockDb as any)._failNextBatchCommit = false;
+            throw new Error('SIMULATED_BATCH_COMMIT_FAILURE');
+          }
+          for (const op of ops) {
+            mockDbStorage.set(op.path, op.data);
+          }
+        },
+      };
+    },
   };
   setAdminDb(mockDb);
 
@@ -141,6 +159,7 @@ async function runAuthSuite() {
     ['stale-claims-user', { uid: 'stale-claims-user', email: 'stale@ncc.portal', disabled: false, customClaims: { role: 'staff', battalionId: 'wb-bat-01' } }],
   ]);
 
+  let mockUserSeq = 0;
   const mockAuth = {
     verifyIdToken: async (token: string, checkRevoked?: boolean) => {
       if (token === 'expired-id-token') {
@@ -224,7 +243,8 @@ async function runAuthSuite() {
     },
 
     createUser: async (props: any) => {
-      const newUid = `user-${Date.now()}`;
+      mockUserSeq += 1;
+      const newUid = `user-${Date.now()}-${mockUserSeq}`;
       const record = { uid: newUid, email: props.email, displayName: props.displayName, disabled: false, customClaims: {} };
       mockUsers.set(newUid, record);
       return record;
@@ -1022,6 +1042,118 @@ async function runAuthSuite() {
       () => createCadet(spoofPayload),
       'Caller role [cadet] lacks required clearance'
     );
+  });
+
+  await test('3.22: New cadet provisioning separates /users (operational) and /privateProfiles (PII) cleanly', async () => {
+    setTestSessionCookie('session-co-1');
+    const result = await createCadet({
+      ...validCadetData,
+      regimentalNumber: 'WB26SDA554433',
+      phone: '9876501234',
+      institutionId: 'inst-sxc-01',
+    });
+
+    const opDoc = mockDbStorage.get(`users/${result.uid}`);
+    const privDoc = mockDbStorage.get(`privateProfiles/${result.uid}`);
+
+    assert(Boolean(opDoc), 'Operational /users/{uid} document must be created');
+    assert(Boolean(privDoc), 'Private /privateProfiles/{uid} document must be created');
+
+    assert(opDoc.displayName === validCadetData.displayName, 'Operational doc must store displayName');
+    assert(opDoc.battalionId === 'wb-bat-01', 'Operational doc must store battalionId');
+    assert(opDoc.institutionId === 'inst-sxc-01', 'Operational doc must store institutionId');
+    assert(!('phone' in opDoc), 'Operational doc must NOT contain phone');
+    assert(!('address' in opDoc), 'Operational doc must NOT contain address');
+    assert(!('guardianName' in opDoc), 'Operational doc must NOT contain guardianName');
+    assert(!('email' in opDoc), 'Operational doc must NOT contain email');
+    assert(!('aadharNumber' in opDoc), 'Operational doc must NOT contain aadharNumber');
+
+    assert(privDoc.id === result.uid, 'Private doc must store id');
+    assert(privDoc.battalionId === 'wb-bat-01', 'Private doc must store battalionId');
+    assert(privDoc.phone === '9876501234', 'Private doc must store collected phone');
+    assert(!('email' in privDoc), 'Private doc must NOT contain email');
+    assert(!('aadharNumber' in privDoc), 'Private doc must NOT contain aadharNumber');
+    assert(!('role' in privDoc), 'Private doc must NOT contain role');
+
+    const auditEntries = Array.from(mockDbStorage.entries())
+      .filter(([k]) => k.startsWith('auditLogs/'))
+      .map(([, v]) => v);
+    const latestAudit = auditEntries[auditEntries.length - 1];
+    assert(Boolean(latestAudit), 'Audit log entry must be recorded');
+    const serializedAudit = JSON.stringify(latestAudit);
+    assert(!serializedAudit.includes('9876501234'), 'Audit log must NOT contain phone');
+    assert(!serializedAudit.includes('SecurePassword123#'), 'Audit log must NOT contain password');
+    assert(!serializedAudit.includes('co1@ncc.portal'), 'Audit log must NOT contain caller email');
+  });
+
+  await test('3.23: Failed Firestore batch commit compensates by removing newly created Auth user without touching existing users', async () => {
+    setTestSessionCookie('session-co-1');
+    const existingCountBefore = mockUsers.size;
+    (mockDb as any)._failNextBatchCommit = true;
+
+    await assertThrows(
+      () => createCadet({
+        ...validCadetData,
+        regimentalNumber: 'WB26SDA667788',
+        institutionId: 'inst-sxc-01',
+      }),
+      'PROVISIONING_FAILED'
+    );
+
+    assert(mockUsers.size === existingCountBefore, 'Newly created Auth user must be compensated/deleted; pre-existing users must remain intact');
+    assert(mockUsers.has('cadet-1') && mockUsers.has('co-1'), 'Pre-existing unrelated accounts must never be deleted');
+  });
+
+  await test('3.24: Client integration verification (no email in updateDoc, Auth email used, no empty-UID query)', async () => {
+    const fs = await import('fs');
+    const path = await import('path');
+    const cadetProfileSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/app/cadet/profile/page.tsx'), 'utf8');
+    const cadetDashSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/app/cadet/page.tsx'), 'utf8');
+    const userNavSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/user-nav.tsx'), 'utf8');
+
+    assert(cadetProfileSrc.includes('privateProfiles/${authUser.uid}'), 'Cadet profile must read privateProfiles/{uid}');
+    assert(!cadetProfileSrc.includes('email,') && !cadetProfileSrc.includes('email:'), 'Cadet profile must NOT submit email in Firestore updateDoc');
+    assert(cadetProfileSrc.includes('authUser?.email'), 'Cadet profile must display login email from Firebase Auth');
+    assert(userNavSrc.includes('authUser?.email'), 'UserNav must display login email from Firebase Auth');
+    assert(!cadetDashSrc.includes("authUser?.uid || ''"), 'Cadet dashboard must NOT execute registrations query with empty-string UID');
+  });
+
+  await test('3.25: Phase 2C.6B — Aadhaar removed from cadet profile, legacy routes isolated, and seedDatabase fails closed on legacy roles', async () => {
+    const fs = await import('fs');
+    const path = await import('path');
+    const cadetProfileSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/app/cadet/profile/page.tsx'), 'utf8');
+    const adminLayoutSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/app/admin/layout.tsx'), 'utf8');
+    const managerLayoutSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/app/manager/layout.tsx'), 'utf8');
+    const adminProfileSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/app/admin/profile/page.tsx'), 'utf8');
+    const managerProfileSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/app/manager/profile/page.tsx'), 'utf8');
+    const managerStaffSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/app/manager/staff/page.tsx'), 'utf8');
+
+    assert(!cadetProfileSrc.includes('aadharNumber'), 'Cadet profile must NOT read or display aadharNumber');
+    assert(adminLayoutSrc.includes("redirect('/landing?error=access_denied')"), 'Admin layout must redirect to access_denied');
+    assert(managerLayoutSrc.includes("redirect('/landing?error=access_denied')"), 'Manager layout must redirect to access_denied');
+    assert(!adminProfileSrc.includes('staff.email') && !adminProfileSrc.includes('staff.phone'), 'Admin profile must NOT read email/phone from /users');
+    assert(!managerProfileSrc.includes('manager.email'), 'Manager profile must NOT read email from /users');
+    assert(!managerStaffSrc.includes('member.email'), 'Manager staff page must NOT read email from /users');
+
+    const seedSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/firebase/seed.ts'), 'utf8');
+    assert(seedSrc.includes('Legacy seedDatabase() is disabled'), 'seed.ts must explicitly disable legacy admin/manager seeding');
+
+    // Verify seedDatabase() fails closed when invoked
+    const { seedDatabase } = await import('../src/firebase/seed');
+    const prevAllow = process.env.ALLOW_DATABASE_SEED;
+    const prevProj = process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID;
+    process.env.ALLOW_DATABASE_SEED = 'true';
+    process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID = 'ncc-dev-local';
+    let seedError: Error | null = null;
+    try {
+      await seedDatabase();
+    } catch (err: any) {
+      seedError = err;
+    } finally {
+      process.env.ALLOW_DATABASE_SEED = prevAllow;
+      process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID = prevProj;
+    }
+    assert(Boolean(seedError), 'seedDatabase() must fail closed when invoked');
   });
 
   // =================================================================

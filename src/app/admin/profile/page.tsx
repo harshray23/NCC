@@ -9,9 +9,9 @@ import { Label } from "@/components/ui/label"
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar"
 import { useToast } from "@/hooks/use-toast"
 import { useUser, useDoc, useFirestore, useStorage } from "@/firebase"
-import { doc, updateDoc } from "firebase/firestore"
+import { doc, updateDoc, serverTimestamp } from "firebase/firestore"
 import { ref, uploadBytesResumable } from "firebase/storage"
-import { useAvatarUrl } from "@/hooks/use-avatar-url"
+import { useAvatarUrl, validateAvatarFile, AVATAR_ACCEPT_ATTRIBUTE } from "@/hooks/use-avatar-url"
 import type { User as UserDef } from "@/lib/definitions"
 import { ShieldCheck, Mail, Smartphone, User, Shield, Lock, Camera, Loader2 } from "lucide-react"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -50,20 +50,21 @@ export default function AdminProfilePage() {
   React.useEffect(() => {
      if(staff) {
         setDisplayName(staff.displayName || "");
-        setEmail(staff.email || "");
-        setPhone(staff.phone || "");
+        setEmail(authUser?.email || "");
      }
-  }, [staff]);
+  }, [staff, authUser]);
 
   const handleFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (file) {
-      if (file.size >= 5 * 1024 * 1024) {
+      const validation = validateAvatarFile(file);
+      if (!validation.valid) {
         toast({
           variant: "destructive",
-          title: "ENCRYPTION LIMIT",
-          description: "Identification image must be under 5MB.",
+          title: validation.title,
+          description: validation.description,
         });
+        event.target.value = "";
         return;
       }
       if (previewUrl) {
@@ -79,6 +80,17 @@ export default function AdminProfilePage() {
     if (!authUser || !firestore || !storage) {
       toast({ variant: "destructive", title: "AUTH FAILURE", description: "Identity check failed." });
       return;
+    }
+    if (selectedFile) {
+      const validation = validateAvatarFile(selectedFile);
+      if (!validation.valid) {
+        toast({
+          variant: "destructive",
+          title: validation.title,
+          description: validation.description,
+        });
+        return;
+      }
     }
     setIsSaving(true);
     setUploadProgress(0);
@@ -113,10 +125,9 @@ export default function AdminProfilePage() {
       const userDocRef = doc(firestore, "users", authUser.uid);
       await updateDoc(userDocRef, {
         displayName: displayName,
-        email: email,
         phone: phone,
         avatarUrl: finalAvatarUrl,
-        updatedAt: new Date().toISOString()
+        updatedAt: serverTimestamp()
       });
 
       toast({
@@ -221,7 +232,7 @@ export default function AdminProfilePage() {
               Update Photo
             </Button>
           </div>
-          <Input id="picture" type="file" className="hidden" ref={fileInputRef} onChange={handleFileChange} accept="image/*" />
+          <Input id="picture" type="file" className="hidden" ref={fileInputRef} onChange={handleFileChange} accept={AVATAR_ACCEPT_ATTRIBUTE} />
         </Card>
 
         <Card className="lg:col-span-2 border-white/5 bg-black/40 backdrop-blur-md">

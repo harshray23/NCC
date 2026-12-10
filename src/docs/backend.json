@@ -3,17 +3,16 @@
   "entities": {
     "User": {
       "title": "User",
-      "description": "A user of the application.",
+      "description": "Operational user profile (/users/{uid}). Private contact fields reside in PrivateUserProfile (/privateProfiles/{uid}); login email is authoritative in Firebase Authentication.",
       "type": "object",
       "properties": {
+        "id": {
+          "type": "string",
+          "description": "Firebase Auth UID."
+        },
         "displayName": {
           "type": "string",
           "description": "The user's full name."
-        },
-        "email": {
-          "type": "string",
-          "format": "email",
-          "description": "The user's email address, used for login for Admin/Manager."
         },
         "regimentalNumber": {
           "type": "string",
@@ -23,10 +22,6 @@
           "type": "string",
           "enum": ["co", "adjutant_officer", "sm", "staff", "ano_cto", "cadet", "guardian"],
           "description": "The user's security role. Strictly constrained to the canonical seven operational roles (co, adjutant_officer [Adam Officer], sm, staff, ano_cto, cadet, guardian)."
-        },
-        "phone": {
-            "type": "string",
-            "description": "The user's phone number."
         },
         "year": {
             "type": "number",
@@ -42,19 +37,7 @@
         },
         "collegeName": {
           "type": "string",
-          "description": "Name of the institution."
-        },
-        "address": {
-          "type": "string",
-          "description": "Residential address."
-        },
-        "aadharNumber": {
-          "type": "string",
-          "description": "Aadhar identification number."
-        },
-        "guardianName": {
-          "type": "string",
-          "description": "Name of parent or guardian."
+          "description": "Name of the institution where operationally needed."
         },
         "avatarUrl": {
           "type": "string",
@@ -81,7 +64,39 @@
           "format": "date-time"
         }
       },
-      "required": ["displayName", "email", "role", "createdAt", "updatedAt"]
+      "required": ["id", "displayName", "role", "battalionId", "createdAt", "updatedAt"]
+    },
+    "PrivateUserProfile": {
+      "title": "PrivateUserProfile",
+      "description": "Private personal profile (/privateProfiles/{uid}). Owner-only access for non-guardian roles.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Firebase Auth UID."
+        },
+        "battalionId": {
+          "type": "string",
+          "description": "Identifier of the battalion to which this user belongs."
+        },
+        "phone": {
+          "type": "string",
+          "description": "The user's private phone number."
+        },
+        "address": {
+          "type": "string",
+          "description": "The user's residential address."
+        },
+        "guardianName": {
+          "type": "string",
+          "description": "Name of parent or guardian."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "battalionId", "updatedAt"]
     },
     "Battalion": {
       "title": "Battalion",

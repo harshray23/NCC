@@ -1,3 +1,28 @@
+/**
+ * @fileoverview Hardened Seven-Role Firebase Storage Security Rules for NCC Management System.
+ *
+ * Phase 2C.4B — Seven-Role Firebase Storage Rules Modernization
+ *
+ * AUTHORIZATION POLICY (Option B — Strict Owner-Only Avatar Access):
+ * 1. CANONICAL SEVEN-ROLE MODEL ONLY:
+ *    - co, adjutant_officer (Adam Officer), sm, staff, ano_cto, cadet, guardian
+ *    - Legacy 'admin', 'manager', and backdoor 'owner'/'superadmin' claims are strictly DENIED.
+ * 2. SCOPE CLAIM VALIDATION:
+ *    - Every permitted operation requires a non-empty string battalionId claim.
+ *    - ano_cto and cadet additionally require a non-empty string institutionId claim.
+ * 3. STRICT OWNER-ONLY AVATAR ACCESS (/profile-photos/{userId}):
+ *    - No cross-user read, upload, replace, or delete permissions exist for any role.
+ *    - No cross-service Firestore lookups.
+ *    - Object listing (allow list) is explicitly DENIED.
+ *    - Guardian access is explicitly DENIED pending a verified Guardian profile and ward model.
+ * 4. FILE & METADATA VALIDATION:
+ *    - Create & replace require non-null resource, size > 0 and < 5 MiB,
+ *      contentType in image/(jpeg|png|webp|gif), and no arbitrary custom metadata.
+ *    - NOTE: MIME metadata validation does not constitute malware scanning or binary inspection.
+ *    - Delete never inspects request.resource (null-safe).
+ * 5. FAIL-CLOSED DEFAULT DENY:
+ *    - All unmapped, nested, and evidence/document paths are strictly DENIED.
+ */
 rules_version = '2';
 service firebase.storage {
   match /b/{bucket}/o {
@@ -6,52 +31,62 @@ service firebase.storage {
       return request.auth != null;
     }
 
-    function hasRole(role) {
-      return isAuthenticated() && request.auth.token.role == role;
+    function isValidRole() {
+      return isAuthenticated() &&
+        ('role' in request.auth.token) &&
+        request.auth.token.role in ['co', 'adjutant_officer', 'sm', 'staff', 'ano_cto', 'cadet', 'guardian'];
     }
 
-    function isAdmin() {
-      return hasRole('admin');
+    function hasBattalionClaim() {
+      return isValidRole() &&
+        ('battalionId' in request.auth.token) &&
+        request.auth.token.battalionId is string &&
+        request.auth.token.battalionId.size() > 0;
     }
 
-    function isManager() {
-      return hasRole('manager');
+    function hasInstitutionClaim() {
+      return isValidRole() &&
+        ('institutionId' in request.auth.token) &&
+        request.auth.token.institutionId is string &&
+        request.auth.token.institutionId.size() > 0;
     }
 
-    function isAdminOrManager() {
-      return isAdmin() || isManager();
+    function isActiveNonGuardianRole() {
+      return isValidRole() &&
+        hasBattalionClaim() &&
+        (
+          request.auth.token.role in ['co', 'adjutant_officer', 'sm', 'staff'] ||
+          (request.auth.token.role in ['ano_cto', 'cadet'] && hasInstitutionClaim())
+        );
     }
 
     function isOwner(userId) {
       return isAuthenticated() && request.auth.uid == userId;
     }
 
-    function isImageFile() {
-      return request.resource.contentType.matches('image/(jpeg|png|webp|gif)');
+    function isValidAvatarUpload() {
+      return request.resource != null &&
+        request.resource.size > 0 &&
+        request.resource.size < 5 * 1024 * 1024 &&
+        request.resource.contentType is string &&
+        request.resource.contentType.matches('image/(jpeg|png|webp|gif)') &&
+        request.resource.metadata.size() == 0;
     }
 
-    function isUnder5MB() {
-      return request.resource.size < 5 * 1024 * 1024;
-    }
-
-    /**
-     * @description Profile Avatar Photos
-     * - Read: Authenticated owner, Administrator, or Manager only. Cross-cadet and unauthenticated access denied.
-     * - Create: Authenticated owner exclusively with validated image MIME type and size ceiling (<5MB). Staff cannot create in another user's path.
-     * - Update: Authenticated owner exclusively with validated image MIME type and size ceiling (<5MB). Staff cannot overwrite another user's path.
-     * - Delete: Authenticated owner, or Administrator / Manager for moderation purposes. Cross-cadet and unauthenticated deletion denied.
-     * - Delete rule operates strictly without inspecting request.resource (null-safe).
-     */
+    // =========================================================================
+    // PROFILE AVATAR PHOTOS (/profile-photos/{userId})
+    // =========================================================================
     match /profile-photos/{userId} {
-      allow read: if isOwner(userId) || isAdminOrManager();
-      allow create: if isOwner(userId) && isImageFile() && isUnder5MB();
-      allow update: if isOwner(userId) && isImageFile() && isUnder5MB();
-      allow delete: if isOwner(userId) || isAdminOrManager();
+      allow get: if isOwner(userId) && isActiveNonGuardianRole();
+      allow list: if false;
+      allow create: if isOwner(userId) && isActiveNonGuardianRole() && isValidAvatarUpload();
+      allow update: if isOwner(userId) && isActiveNonGuardianRole() && isValidAvatarUpload();
+      allow delete: if isOwner(userId) && isActiveNonGuardianRole();
     }
 
-    /**
-     * @description Default deny for all unapproved paths
-     */
+    // =========================================================================
+    // DEFAULT DENY (Evidence, documents, nested paths, and unmapped prefixes)
+    // =========================================================================
     match /{allPaths=**} {
       allow read, write: if false;
     }

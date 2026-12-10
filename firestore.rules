@@ -71,8 +71,19 @@ service cloud.firestore {
       return hasInstitutionClaim() && request.auth.token.institutionId == instId;
     }
 
+    function isActiveNonGuardianRole() {
+      return isValidRole() &&
+        hasBattalionClaim() &&
+        (
+          request.auth.token.role in ['co', 'adjutant_officer', 'sm', 'staff'] ||
+          (request.auth.token.role in ['ano_cto', 'cadet'] && hasInstitutionClaim())
+        );
+    }
+
     function isSelf(userId) {
-      return isAuthenticated() && request.auth.uid == userId;
+      return isAuthenticated() &&
+        request.auth.uid == userId &&
+        isActiveNonGuardianRole();
     }
 
     // Role-specific helpers with strict scope assertions
@@ -180,7 +191,39 @@ service cloud.firestore {
         (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['avatarUrl']) || 
           (request.resource.data.avatarUrl is string && request.resource.data.avatarUrl.size() <= 1000)) &&
         (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['updatedAt']) || 
+          request.resource.data.updatedAt == request.time ||
           (request.resource.data.updatedAt is string && request.resource.data.updatedAt.size() <= 50));
+    }
+
+    // =========================================================================
+    // 1B. PRIVATE PERSONAL PROFILES (/privateProfiles/{userId})
+    // =========================================================================
+    match /privateProfiles/{userId} {
+      // Strictly owner get-only for active non-guardian canonical roles.
+      // Guardians, other users, CO, and Adam Officer are DENIED.
+      allow get: if isSelf(userId) &&
+        ('battalionId' in resource.data) &&
+        isCallerBattalion(resource.data.battalionId);
+
+      allow list: if false;
+      allow create: if false;
+      allow delete: if false;
+
+      // Owner update: Existing doc required, explicit personal allowlist, immutable id/battalionId,
+      // strict schema keys, and mandatory server timestamp (request.time).
+      allow update: if isSelf(userId) &&
+        resource != null &&
+        ('id' in resource.data) &&
+        ('battalionId' in resource.data) &&
+        isCallerBattalion(resource.data.battalionId) &&
+        request.resource.data.keys().hasOnly(['id', 'battalionId', 'phone', 'address', 'guardianName', 'updatedAt']) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['phone', 'address', 'guardianName', 'updatedAt']) &&
+        request.resource.data.id == resource.data.id &&
+        request.resource.data.battalionId == resource.data.battalionId &&
+        (!('phone' in request.resource.data) || (request.resource.data.phone is string && request.resource.data.phone.size() <= 25)) &&
+        (!('address' in request.resource.data) || (request.resource.data.address is string && request.resource.data.address.size() <= 200)) &&
+        (!('guardianName' in request.resource.data) || (request.resource.data.guardianName is string && request.resource.data.guardianName.size() <= 100)) &&
+        request.resource.data.updatedAt == request.time;
     }
 
     // =========================================================================

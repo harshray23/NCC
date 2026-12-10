@@ -1808,6 +1808,47 @@ async function runSuite() {
       await assertFails(getCadetDb('cadet-wb-01', 'wb-bat-01', 'inst-sxc-01').collection('guardianLinks').doc('gl-approved-1').get());
     });
 
+    await seedDoc('guardianLinks', 'gl-rejected-1', {
+      id: 'gl-rejected-1',
+      guardianUid: 'guardian-self-1',
+      cadetUid: 'cadet-wb-01',
+      battalionId: 'wb-bat-01',
+      institutionId: 'inst-sxc-01',
+      status: 'rejected',
+    });
+    await seedDoc('guardianLinks', 'gl-exception-1', {
+      id: 'gl-exception-1',
+      guardianUid: 'guardian-self-1',
+      cadetUid: 'cadet-wb-01',
+      battalionId: 'wb-bat-01',
+      institutionId: 'inst-sxc-01',
+      status: 'exception_review',
+    });
+    await seedDoc('guardianLinks', 'gl-revoked-1', {
+      id: 'gl-revoked-1',
+      guardianUid: 'guardian-self-1',
+      cadetUid: 'cadet-wb-01',
+      battalionId: 'wb-bat-01',
+      institutionId: 'inst-sxc-01',
+      status: 'revoked',
+    });
+    await seedDoc('guardianLinks', 'gl-nostatus-1', {
+      id: 'gl-nostatus-1',
+      guardianUid: 'guardian-self-1',
+      cadetUid: 'cadet-wb-01',
+      battalionId: 'wb-bat-01',
+      institutionId: 'inst-sxc-01',
+    });
+
+    await test('U.3: Guardian denied for rejected/exception_review/revoked/missing-status and constrained list queries', async () => {
+      const gDb = getGuardianDb('guardian-self-1', 'wb-bat-01');
+      await assertFails(gDb.collection('guardianLinks').doc('gl-rejected-1').get());
+      await assertFails(gDb.collection('guardianLinks').doc('gl-exception-1').get());
+      await assertFails(gDb.collection('guardianLinks').doc('gl-revoked-1').get());
+      await assertFails(gDb.collection('guardianLinks').doc('gl-nostatus-1').get());
+      await assertFails(gDb.collection('guardianLinks').where('guardianUid', '==', 'guardian-self-1').get());
+    });
+
   } finally {
     await testEnv.cleanup();
   }

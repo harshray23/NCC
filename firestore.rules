@@ -476,11 +476,60 @@ service cloud.firestore {
     // =========================================================================
     match /guardianLinks/{linkId} {
       allow get: if isAuthenticated() && (
-        (hasRole('guardian') && resource.data.guardianUid == request.auth.uid && resource.data.status == 'approved') ||
+        (hasRole('guardian') && resource.data.guardianUid == request.auth.uid && resource.data.status == 'approved' && ('battalionId' in resource.data) && isCallerBattalion(resource.data.battalionId)) ||
         (hasRole('ano_cto') && ('battalionId' in resource.data) && isCallerBattalion(resource.data.battalionId) && ('institutionId' in resource.data) && isCallerInstitution(resource.data.institutionId)) ||
         ((hasRole('co') || hasRole('staff')) && ('battalionId' in resource.data) && isCallerBattalion(resource.data.battalionId))
       );
       allow list: if false;
+      allow create, update, delete: if false;
+    }
+
+    // =========================================================================
+    // 9C. STAFF ASSIGNMENTS, TRAINING & ATTENDANCE FOUNDATIONS (PHASE 2D.2B)
+    // All mutations are server-only via Admin SDK.
+    // =========================================================================
+    match /staffAssignments/{assignmentId} {
+      allow get: if isAuthenticated() && (
+        (isCommandOfficer() && ('battalionId' in resource.data) && isCallerBattalion(resource.data.battalionId)) ||
+        (hasRole('staff') && resource.data.staffUid == request.auth.uid && ('battalionId' in resource.data) && isCallerBattalion(resource.data.battalionId))
+      );
+      allow list: if false;
+      allow create, update, delete: if false;
+    }
+
+    match /trainingSessions/{sessionId} {
+      allow read: if isAuthenticated() && ('battalionId' in resource.data) && isCallerBattalion(resource.data.battalionId) && (
+        isCommandOfficer() ||
+        hasRole('sm') ||
+        (hasRole('ano_cto') && ('institutionId' in resource.data) && isCallerInstitution(resource.data.institutionId)) ||
+        (hasRole('cadet') && ('institutionId' in resource.data) && isCallerInstitution(resource.data.institutionId))
+      );
+      allow create, update, delete: if false;
+    }
+
+    match /trainingRecords/{recordId} {
+      allow read: if isAuthenticated() && ('battalionId' in resource.data) && isCallerBattalion(resource.data.battalionId) && (
+        isCommandOfficer() ||
+        (hasRole('ano_cto') && ('institutionId' in resource.data) && isCallerInstitution(resource.data.institutionId)) ||
+        (hasRole('cadet') && resource.data.cadetUid == request.auth.uid)
+      );
+      allow create, update, delete: if false;
+    }
+
+    match /attendanceSessions/{sessionId} {
+      allow read: if isAuthenticated() && ('battalionId' in resource.data) && isCallerBattalion(resource.data.battalionId) && (
+        isCommandOfficer() ||
+        (hasRole('ano_cto') && ('institutionId' in resource.data) && isCallerInstitution(resource.data.institutionId))
+      );
+      allow create, update, delete: if false;
+    }
+
+    match /attendanceRecords/{recordId} {
+      allow read: if isAuthenticated() && ('battalionId' in resource.data) && isCallerBattalion(resource.data.battalionId) && (
+        isCommandOfficer() ||
+        (hasRole('ano_cto') && ('institutionId' in resource.data) && isCallerInstitution(resource.data.institutionId)) ||
+        (hasRole('cadet') && resource.data.subjectUid == request.auth.uid)
+      );
       allow create, update, delete: if false;
     }
 

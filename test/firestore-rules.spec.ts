@@ -1849,6 +1849,39 @@ async function runSuite() {
       await assertFails(gDb.collection('guardianLinks').where('guardianUid', '==', 'guardian-self-1').get());
     });
 
+    await seedDoc('guardianLinks', 'gl-noguardian-1', {
+      id: 'gl-noguardian-1',
+      cadetUid: 'cadet-wb-01',
+      battalionId: 'wb-bat-01',
+      institutionId: 'inst-sxc-01',
+      status: 'approved',
+    });
+    await seedDoc('guardianLinks', 'gl-badstatus-1', {
+      id: 'gl-badstatus-1',
+      guardianUid: 'guardian-self-1',
+      cadetUid: 'cadet-wb-01',
+      battalionId: 'wb-bat-01',
+      institutionId: 'inst-sxc-01',
+      status: 'active',
+    });
+    await seedDoc('guardianLinks', 'gl-emptyscope-1', {
+      id: 'gl-emptyscope-1',
+      guardianUid: 'guardian-self-1',
+      cadetUid: 'cadet-wb-01',
+      battalionId: '',
+      institutionId: '',
+      status: 'approved',
+    });
+
+    await test('U.4: Missing guardianUid, invalid status, empty scope, and collectionGroup query are denied', async () => {
+      const gDb = getGuardianDb('guardian-self-1', 'wb-bat-01');
+      await assertFails(gDb.collection('guardianLinks').doc('gl-noguardian-1').get());
+      await assertFails(gDb.collection('guardianLinks').doc('gl-badstatus-1').get());
+      await assertFails(gDb.collection('guardianLinks').doc('gl-emptyscope-1').get());
+      await assertFails(getANODb('ano-1', 'wb-bat-01', 'inst-sxc-01').collection('guardianLinks').doc('gl-emptyscope-1').get());
+      await assertFails(gDb.collectionGroup('guardianLinks').get());
+    });
+
   } finally {
     await testEnv.cleanup();
   }

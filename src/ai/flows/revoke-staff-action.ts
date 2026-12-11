@@ -50,23 +50,8 @@ export async function revokeStaffAccount(input: RevokeStaffInput): Promise<Revok
     throw new Error('SECURITY_VIOLATION: Command officers cannot revoke their own credentials.');
   }
 
-  // 4. Verify target account exists in Firebase Authentication
-  let targetUser;
-  try {
-    targetUser = await auth.getUser(cleanStaffUid);
-  } catch (err: any) {
-    if (err.code === 'auth/user-not-found') {
-      throw new Error('NOT_FOUND: The specified staff account does not exist in authentication directory.');
-    }
-    throw new Error(`AUTHENTICATION_LOOKUP_FAILURE: ${err.message}`);
-  }
-
-  const targetRole = targetUser.customClaims?.role;
-
-  // 5. Restrict revocation of operational command accounts
-  await logAuditEvent(caller.uid, 'STAFF_REVOCATION_DENIED', cleanStaffUid, {
-    targetEmail: targetUser.email || null,
-    targetRole: targetRole || 'unknown',
+  // 4. D-01: Immediately deny while staff revocation is disabled; never probe target UID via auth.getUser()
+  await logAuditEvent(caller.uid, 'STAFF_REVOCATION_DENIED', 'REDACTED_WHILE_DISABLED', {
     callerRole: caller.role,
     callerEmail: caller.email || caller.uid,
     reason: 'POLICY_PROHIBITED: Operational command roles cannot revoke staff accounts.',
